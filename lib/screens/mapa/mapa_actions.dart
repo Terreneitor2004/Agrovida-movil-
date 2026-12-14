@@ -4,66 +4,99 @@ part of '../mapa_page.dart';
 
 extension _MapaActions on _MapaPageState {
   Future<void> _irAMiUbicacion() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      if (!mounted) return;
-      _mostrarUbicacionNoDisponible(
-        'Activa la ubicación del teléfono para centrar el mapa.',
-        abrirAjustesUbicacion: true,
-      );
+    final terreno = _terrenoSeleccionado;
+    final posicion = await _actualizarUbicacion(mostrarAvisos: true);
+    if (!mounted || posicion == null || terreno != _terrenoSeleccionado) {
       return;
     }
+    setState(() => _terrenoSeleccionado = null);
+    _mapController.move(LatLng(posicion.latitude, posicion.longitude), 17);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Ubicación encontrada (precisión aprox. ${posicion.accuracy.round()} m).',
+        ),
+      ),
+    );
+  }
 
-    var permiso = await Geolocator.checkPermission();
-    if (permiso == LocationPermission.denied) {
-      permiso = await Geolocator.requestPermission();
-    }
-
-    if (!mounted) return;
-    if (permiso == LocationPermission.denied) {
-      _mostrarUbicacionNoDisponible('No se concedió el permiso de ubicación.');
-      return;
-    }
-    if (permiso == LocationPermission.deniedForever) {
-      _mostrarUbicacionNoDisponible(
-        'El permiso está bloqueado. Actívalo desde los ajustes de la aplicación.',
-        abrirAjustesAplicacion: true,
-      );
-      return;
-    }
-
+  Future<Position?> _actualizarUbicacion({bool mostrarAvisos = false}) async {
+    if (_cargandoUbicacion) return null;
+    setState(() => _cargandoUbicacion = true);
+    Position? posicion;
     try {
-      final posicion = await Geolocator.getCurrentPosition(
+      posicion = await _leerUbicacion(mostrarAvisos: mostrarAvisos);
+      return posicion;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cargandoUbicacion = false;
+          _ubicacionActual = posicion == null
+              ? null
+              : LatLng(posicion.latitude, posicion.longitude);
+          _precisionUbicacionMetros = posicion?.accuracy;
+        });
+      }
+    }
+  }
+
+  Future<Position?> _leerUbicacion({required bool mostrarAvisos}) async {
+    try {
+      final habilitada = await Geolocator.isLocationServiceEnabled();
+      if (!mounted) return null;
+      if (!habilitada) {
+        if (mostrarAvisos) {
+          _mostrarUbicacionNoDisponible(
+            'Activa la ubicación del teléfono y vuelve a intentarlo.',
+            abrirAjustesUbicacion: true,
+          );
+        }
+        return null;
+      }
+
+      var permiso = await Geolocator.checkPermission();
+      if (!mounted) return null;
+      if (permiso == LocationPermission.denied &&
+          (mostrarAvisos || !_solicitoPermisoUbicacion)) {
+        _solicitoPermisoUbicacion = true;
+        permiso = await Geolocator.requestPermission();
+      }
+      if (!mounted) return null;
+      if (permiso == LocationPermission.denied ||
+          permiso == LocationPermission.deniedForever) {
+        if (mostrarAvisos) {
+          final bloqueado = permiso == LocationPermission.deniedForever;
+          _mostrarUbicacionNoDisponible(
+            bloqueado
+                ? 'Activa el permiso de ubicación desde los ajustes de la aplicación.'
+                : 'No se concedió el permiso de ubicación.',
+            abrirAjustesAplicacion: bloqueado,
+          );
+        }
+        return null;
+      }
+
+      return await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
-        ),
-      );
-      if (!mounted) return;
-      final ubicacion = LatLng(posicion.latitude, posicion.longitude);
-      setState(() {
-        _ubicacionActual = ubicacion;
-        _precisionUbicacionMetros = posicion.accuracy;
-        _terrenoSeleccionado = null;
-      });
-      _mapController.move(ubicacion, 17);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Ubicación encontrada (precisión aprox. ${posicion.accuracy.round()} m).',
-          ),
+          timeLimit: Duration(seconds: 25),
         ),
       );
     } on LocationServiceDisabledException {
-      if (!mounted) return;
-      _mostrarUbicacionNoDisponible(
-        'No fue posible obtener la ubicación. Activa el GPS e inténtalo de nuevo.',
-        abrirAjustesUbicacion: true,
-      );
+      if (mounted && mostrarAvisos) {
+        _mostrarUbicacionNoDisponible(
+          'Activa la ubicación del teléfono y vuelve a intentarlo.',
+          abrirAjustesUbicacion: true,
+        );
+      }
     } catch (_) {
-      if (!mounted) return;
-      _mostrarUbicacionNoDisponible(
-        'No se pudo obtener la ubicación. Revisa el GPS y vuelve a intentarlo.',
-      );
+      if (mounted && mostrarAvisos) {
+        _mostrarUbicacionNoDisponible(
+          'No se pudo obtener la ubicación. Revisa el GPS y vuelve a intentarlo.',
+        );
+      }
     }
+    return null;
   }
 
   Future<void> _openRouteToTerrain(Terreno terrain) async {

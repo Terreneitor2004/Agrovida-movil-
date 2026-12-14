@@ -85,6 +85,7 @@ extension _MapaSelection on _MapaPageState {
               : () {
                   setState(() => _terrenoSeleccionado = terreno);
                   _enfocarTerreno(terreno);
+                  unawaited(_actualizarUbicacion());
                 },
           child: Stack(
             alignment: Alignment.topCenter,

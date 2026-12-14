@@ -89,6 +89,8 @@ class _MapaPageState extends State<MapaPage> {
   Timer? _temporizadorErrorMapa;
   LatLng? _ubicacionActual;
   double? _precisionUbicacionMetros;
+  bool _cargandoUbicacion = false;
+  bool _solicitoPermisoUbicacion = false;
   Terreno? _terrenoSeleccionado;
   bool _dibujandoBorde = false;
   bool _guardandoBorde = false;
@@ -116,6 +118,13 @@ class _MapaPageState extends State<MapaPage> {
     if (widget.tileProviderFactory == null) {
       _cargandoMapaLocal = true;
       unawaited(_prepararMapaLocal());
+    }
+    if (terreno != null && !_dibujandoBorde) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _terrenoSeleccionado != null) {
+          unawaited(_actualizarUbicacion());
+        }
+      });
     }
   }
 
@@ -275,10 +284,12 @@ class _MapaPageState extends State<MapaPage> {
                             .toList(),
                       ),
                       if (_ubicacionActual != null)
-                        MarkerLayer(
-                          markers: [
-                            _markerForCurrentLocation(_ubicacionActual!),
-                          ],
+                        IgnorePointer(
+                          child: MarkerLayer(
+                            markers: [
+                              _markerForCurrentLocation(_ubicacionActual!),
+                            ],
+                          ),
                         ),
                       if (_bordeBorrador.isNotEmpty)
                         MarkerLayer(

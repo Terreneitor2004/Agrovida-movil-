@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 
 void main() {
   testWidgets('abre el mapa incluido sin solicitar teselas de internet', (
@@ -412,6 +414,10 @@ void main() {
   testWidgets(
     'muestra el resumen seleccionado y protege terrenos de otros usuarios',
     (tester) async {
+      final geolocator = GeolocatorPlatform.instance;
+      final gps = _GpsDePrueba();
+      GeolocatorPlatform.instance = gps;
+      addTearDown(() => GeolocatorPlatform.instance = geolocator);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(393, 852);
       addTearDown(tester.view.reset);
@@ -476,9 +482,53 @@ void main() {
       expect(find.text('Solo lectura'), findsOneWidget);
       expect(find.text('Editar terreno'), findsNothing);
       expect(find.text('Ver detalle'), findsOneWidget);
+      expect(gps.consultas, 1);
+      expect(find.text('Reintentar'), findsOneWidget);
+
+      gps.habilitado = true;
+      await tester.tap(find.text('Reintentar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Calculando…'), findsOneWidget);
+      gps.posicion.complete(
+        Position(
+          latitude: 14.6399,
+          longitude: -90.5069,
+          timestamp: now,
+          accuracy: 5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: 0,
+          speedAccuracy: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('553 m'), findsOneWidget);
+      expect(find.text('Ver detalle'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+class _GpsDePrueba extends GeolocatorPlatform {
+  final posicion = Completer<Position>();
+  bool habilitado = false;
+  int consultas = 0;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async {
+    consultas++;
+    return habilitado;
+  }
+
+  @override
+  Future<LocationPermission> checkPermission() async =>
+      LocationPermission.whileInUse;
+
+  @override
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) =>
+      posicion.future;
 }
 
 const _admin = AuthenticatedUser(

@@ -150,7 +150,7 @@ extension _MapaPanels on _MapaPageState {
             Divider(height: 1, color: colors.outlineVariant),
             IconButton(
               tooltip: 'Mi ubicación',
-              onPressed: _irAMiUbicacion,
+              onPressed: _cargandoUbicacion ? null : _irAMiUbicacion,
               icon: const Icon(Icons.my_location_rounded),
               color: colors.primary,
               style: _ubicacionActual == null
@@ -357,7 +357,15 @@ extension _MapaPanels on _MapaPageState {
                     ),
                   ),
                   Expanded(
-                    child: _MapMetric(label: 'Distancia', value: distance),
+                    child: _MapMetric(
+                      label: 'Distancia',
+                      value: _cargandoUbicacion
+                          ? 'Calculando…'
+                          : distance ?? 'Reintentar',
+                      onTap: _cargandoUbicacion || distance != null
+                          ? null
+                          : () => _actualizarUbicacion(mostrarAvisos: true),
+                    ),
                   ),
                   Expanded(
                     child: _MapMetric(
@@ -395,9 +403,9 @@ extension _MapaPanels on _MapaPageState {
     );
   }
 
-  String _distanceToTerrain(Terreno terrain) {
+  String? _distanceToTerrain(Terreno terrain) {
     final current = _ubicacionActual;
-    if (current == null) return '—';
+    if (current == null) return null;
     const distanceCalculator = Distance();
     final meters = distanceCalculator(
       current,
@@ -444,16 +452,16 @@ class _MapScopeButton extends StatelessWidget {
 }
 
 class _MapMetric extends StatelessWidget {
-  const _MapMetric({required this.label, required this.value});
+  const _MapMetric({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      constraints: const BoxConstraints(minHeight: 50),
+    final metric = Ink(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         border: Border.all(color: colors.outlineVariant),
@@ -470,10 +478,18 @@ class _MapMetric extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: onTap == null ? null : colors.primary,
+            ),
           ),
         ],
       ),
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 50),
+      child: onTap == null ? metric : InkWell(onTap: onTap, child: metric),
     );
   }
 }
