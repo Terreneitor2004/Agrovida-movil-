@@ -4,12 +4,14 @@ class _DiagnosisParcelSelector extends StatelessWidget {
   const _DiagnosisParcelSelector({
     required this.terrenos,
     required this.selectedParcelaPublicId,
+    required this.mensajeSinParcelas,
     required this.enabled,
     required this.onChanged,
   });
 
   final List<Terreno> terrenos;
   final String? selectedParcelaPublicId;
+  final String mensajeSinParcelas;
   final bool enabled;
   final ValueChanged<String?> onChanged;
 
@@ -82,10 +84,10 @@ class _DiagnosisParcelSelector extends StatelessWidget {
                 children: [
                   Icon(Icons.info_outline_rounded, color: colors.tertiary),
                   const SizedBox(width: 9),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'No hay parcelas sincronizadas. Registra una parcela para poder asociar el diagnóstico.',
-                      style: TextStyle(height: 1.35),
+                      mensajeSinParcelas,
+                      style: const TextStyle(height: 1.35),
                     ),
                   ),
                 ],

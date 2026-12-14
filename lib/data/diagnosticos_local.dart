@@ -153,6 +153,22 @@ class DiagnosticosLocal {
     }
   }
 
+  Future<void> descartar(DiagnosticoGuardado guardado) async {
+    if (!_uuid.hasMatch(guardado.id) || !_esTitular(guardado.upload)) {
+      throw ArgumentError('El diagnóstico pertenece a otra cuenta.');
+    }
+    final carpeta = Directory(path.join((await _carpeta()).path, guardado.id));
+    final manifiesto = File(path.join(carpeta.path, 'diagnostico.json'));
+    if (await manifiesto.exists()) await manifiesto.delete();
+    try {
+      final foto = File(path.join(carpeta.path, 'foto'));
+      if (await foto.exists()) await foto.delete();
+      if (await carpeta.exists()) await carpeta.delete();
+    } on FileSystemException {
+      // Sin el manifiesto, el registro ya no se puede cargar ni volver a enviar.
+    }
+  }
+
   bool _esTitular(DiagnosticoUpload upload) =>
       _trabajador.isNotEmpty &&
       upload.workerPublicId.trim().toLowerCase() == _trabajador;

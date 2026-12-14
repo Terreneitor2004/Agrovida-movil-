@@ -3,12 +3,92 @@
 part of '../mensajes_page.dart';
 
 extension _MensajesObservacion on _MensajesPageState {
-  Future<void> _crearObservacion(GrupoChatParcela grupo) async {
+  Future<void> _elegirParcelaObservacion() async {
     final login = _cuenta?.publicId;
     final cuenta = _cuentaGrupo;
     if (!widget.authenticatedUser.puedeCrearObservaciones ||
         login == null ||
         cuenta == null ||
+        _creandoObservacion) {
+      return;
+    }
+    final elegida = await showDialog<GrupoChatParcela>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Parcela de la observación'),
+        scrollable: true,
+        content: ListenableBuilder(
+          listenable: Listenable.merge([widget.terrenoStore]),
+          builder: (context, _) {
+            final grupos = _grupos(cuenta, '');
+            if (grupos.isEmpty) {
+              return const Text('Todavía no tienes parcelas disponibles.');
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: grupos
+                  .map((grupo) {
+                    final disponible =
+                        grupo.destinatarios.isNotEmpty &&
+                        grupo.impedimentoObservacion == null;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(grupo.nombre),
+                      subtitle: Text(switch (grupo.tieneCicloActivo) {
+                        true => 'Ciclo activo',
+                        false => 'Requiere ciclo activo',
+                        null => 'Ciclo por verificar',
+                      }),
+                      enabled: disponible,
+                      onTap: disponible
+                          ? () => Navigator.of(dialogContext).pop(grupo)
+                          : null,
+                    );
+                  })
+                  .toList(growable: false),
+            );
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        elegida == null ||
+        _cuenta?.publicId != login ||
+        _cuentaGrupo?.publicId != cuenta.publicId) {
+      return;
+    }
+    await _crearObservacion(elegida);
+  }
+
+  Future<void> _abrirObservacionesPendientes() async {
+    final sincronizacion = widget.chatParcelasSync;
+    if (sincronizacion == null ||
+        !widget.authenticatedUser.puedeCrearObservaciones) {
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            ObservacionesPendientesPage(sincronizacion: sincronizacion),
+      ),
+    );
+  }
+
+  Future<void> _crearObservacion(GrupoChatParcela grupo) async {
+    final login = _cuenta?.publicId;
+    final cuenta = _cuentaGrupo;
+    final sincronizacion = widget.chatParcelasSync;
+    if (!widget.authenticatedUser.puedeCrearObservaciones ||
+        login == null ||
+        cuenta == null ||
+        sincronizacion == null ||
         _creandoObservacion) {
       return;
     }
@@ -30,7 +110,8 @@ extension _MensajesObservacion on _MensajesPageState {
         guardar: (observacion) async {
           if (!mounted ||
               _cuenta?.publicId != login ||
-              _cuentaGrupo?.publicId != cuenta.publicId) {
+              _cuentaGrupo?.publicId != cuenta.publicId ||
+              widget.chatParcelasSync != sincronizacion) {
             throw ArgumentError('La sesión cambió. Vuelve a abrir Mensajes.');
           }
           if (!widget.authenticatedUser.puedeCrearObservaciones) {
@@ -52,14 +133,7 @@ extension _MensajesObservacion on _MensajesPageState {
           if (vigente.impedimentoObservacion case final mensaje?) {
             throw ArgumentError(mensaje);
           }
-          final repositorio =
-              widget.chatParcelasSync?.repositorio(vigente.publicId) ??
-              ChatLocalRepository(parcelaPublicId: vigente.publicId);
-          await repositorio.guardarObservacion(
-            cuentaPublicId: vigente.cuenta.publicId,
-            destinatarios: destinatarios,
-            observacion: observacion,
-          );
+          await sincronizacion.guardarObservacion(vigente, observacion);
           guardada = true;
         },
       );
@@ -67,7 +141,7 @@ extension _MensajesObservacion on _MensajesPageState {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Observación guardada en el teléfono.')),
         );
-        unawaited(widget.chatParcelasSync?.sincronizar());
+        unawaited(sincronizacion.sincronizar());
       }
     } finally {
       if (mounted) setState(() => _creandoObservacion = false);

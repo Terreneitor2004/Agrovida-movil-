@@ -4,10 +4,13 @@ import 'dart:io';
 import 'package:agrovida_movil/data/auth_repository.dart';
 import 'package:agrovida_movil/data/diagnostico_repository.dart';
 import 'package:agrovida_movil/data/diagnosticos_local.dart';
+import 'package:agrovida_movil/data/terreno_repository.dart';
 import 'package:agrovida_movil/models/banana_diagnosis.dart';
 import 'package:agrovida_movil/models/banana_leaf_validation.dart';
 import 'package:agrovida_movil/screens/diagnostico_page.dart';
+import 'package:agrovida_movil/screens/pendientes_cuenta.dart';
 import 'package:agrovida_movil/state/diagnosticos_offline.dart';
+import 'package:agrovida_movil/state/terreno_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -23,6 +26,55 @@ const _usuario = AuthenticatedUser(
 );
 
 void main() {
+  testWidgets('la cola pide confirmación antes de descartar un envío', (
+    tester,
+  ) async {
+    final diagnostico = _diagnostico(
+      File('assets/branding/agrovida_logo.png').absolute.path,
+      id: '0e23aaa5-b4c7-4ccc-baaf-b765d64cb2ae',
+    );
+    final control = DiagnosticosOffline(
+      usuario: _usuario,
+      remoto: HttpDiagnosticoApiRepository(client: _Servidor()),
+      local: _DiagnosticosEnMemoria(DiagnosticoGuardado(upload: diagnostico)),
+    );
+    addTearDown(control.dispose);
+    final store = TerrenoStore(SqliteTerrenoRepository.instance);
+    addTearDown(store.dispose);
+    control.activar(false);
+    expect((await control.crear(diagnostico)).isSuccess, isTrue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TrabajoSinInternetPage(
+          terrenoStore: store,
+          borradores: null,
+          actividades: null,
+          diagnosticos: control,
+          onOpenTerrainDrafts: () {},
+          onOpenActivities: () {},
+        ),
+      ),
+    );
+
+    Future<void> elegirEnvio() async {
+      await tester.tap(find.text('Descartar envíos'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Diagnóstico de Lote norte'));
+      await tester.pumpAndSettle();
+    }
+
+    await elegirEnvio();
+    await tester.tap(find.text('Volver'));
+    await tester.pumpAndSettle();
+    expect(control.cantidadPendientes, 1);
+
+    await elegirEnvio();
+    await tester.tap(find.text('Descartar'));
+    await tester.pumpAndSettle();
+    expect(control.cantidadPendientes, 0);
+    expect(find.text('Sin envíos pendientes'), findsOneWidget);
+  });
+
   testWidgets('abre la foto y el resultado guardados sin internet', (
     tester,
   ) async {
@@ -58,6 +110,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Lote norte'), findsOneWidget);
     expect(find.text('Ver completa'), findsOneWidget);
+  });
+
+  test('descarta un diagnóstico pendiente y su copia de la foto', () async {
+    final temporal = await Directory.systemTemp.createTemp(
+      'agrovida_descartar_diagnostico_',
+    );
+    addTearDown(() => temporal.delete(recursive: true));
+    final original = await File(
+      '${temporal.path}/captura.jpg',
+    ).writeAsBytes([255, 216, 255, 217]);
+    final local = _local(temporal);
+    final cliente = _Servidor();
+    addTearDown(cliente.close);
+    final control = DiagnosticosOffline(
+      usuario: _usuario,
+      remoto: HttpDiagnosticoApiRepository(client: cliente),
+      local: local,
+    );
+    addTearDown(control.dispose);
+
+    final resultado = await control.crear(_diagnostico(original.path));
+    await control.sincronizar();
+    final guardado = control.guardados.single;
+    expect(await control.descartar(resultado.registroLocalId!), isTrue);
+    expect(control.guardados, isEmpty);
+    expect(await local.leer(), isEmpty);
+    expect(await File(guardado.upload.imagePath).exists(), isFalse);
+    expect(await original.exists(), isTrue);
+
+    cliente.enLinea = true;
+    await control.sincronizar();
+    expect(cliente.ids, isEmpty);
   });
 
   test(
@@ -257,13 +341,22 @@ class _DiagnosticosEnMemoria extends DiagnosticosLocal {
         trabajadorPublicId: _usuario.workerPublicId,
       );
 
-  DiagnosticoGuardado guardado;
+  DiagnosticoGuardado? guardado;
 
   @override
-  Future<List<DiagnosticoGuardado>> leer() async => [guardado];
+  Future<List<DiagnosticoGuardado>> leer() async => [?guardado];
+
+  @override
+  Future<DiagnosticoGuardado> crear(DiagnosticoUpload upload) async =>
+      guardado = DiagnosticoGuardado(upload: upload);
 
   @override
   Future<void> actualizar(DiagnosticoGuardado registro) async {
     guardado = registro;
+  }
+
+  @override
+  Future<void> descartar(DiagnosticoGuardado registro) async {
+    guardado = null;
   }
 }

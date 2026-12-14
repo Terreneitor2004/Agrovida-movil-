@@ -19,13 +19,9 @@ class GrupoChatParcela {
   final ContactoChat cuenta;
   final bool? tieneCicloActivo;
 
-  String? get impedimentoObservacion => switch (tieneCicloActivo) {
-    true => null,
-    false =>
-      'La parcela necesita un ciclo de cultivo activo para registrar observaciones.',
-    null =>
-      'Actualiza los grupos con internet para verificar el ciclo de cultivo.',
-  };
+  String? get impedimentoObservacion => tieneCicloActivo == false
+      ? 'La parcela necesita un ciclo de cultivo activo para registrar observaciones.'
+      : null;
 
   List<ContactoChat> get destinatarios => miembros
       .where((miembro) => miembro.publicId != cuenta.publicId)

@@ -7,7 +7,16 @@ import '../data/chat_local_repository.dart';
 import '../data/chat_parcela_api.dart';
 import '../models/chat_local.dart';
 import '../models/grupo_chat_parcela.dart';
+import '../models/observacion_campo.dart';
 import '../models/terreno.dart';
+
+typedef ObservacionPendiente = ({
+  String clientPublicId,
+  String cuentaPublicId,
+  String parcelaNombre,
+  ObservacionCampo datos,
+  DateTime guardadaEn,
+});
 
 class ChatParcelasSync extends ChangeNotifier {
   ChatParcelasSync({
@@ -15,6 +24,7 @@ class ChatParcelasSync extends ChangeNotifier {
     required this._terrenos,
     ChatParcelaApi? api,
     ChatLocalRepository Function(String)? crearRepositorio,
+    this._actualizarParcelas,
   }) : _api = api ?? ChatParcelaApi(),
        _crearRepositorio =
            crearRepositorio ??
@@ -24,18 +34,23 @@ class ChatParcelasSync extends ChangeNotifier {
   final Iterable<Terreno> Function() _terrenos;
   final ChatParcelaApi _api;
   final ChatLocalRepository Function(String) _crearRepositorio;
+  final Future<void> Function()? _actualizarParcelas;
   final _repositorios = <String, ChatLocalRepository>{};
   final _abiertos = <String>{};
   final _avisos = <String, String>{};
+  final _observacionesPendientes =
+      <String, Map<String, ObservacionPendiente>>{};
   Timer? _reloj;
   bool _enPrimerPlano = true;
   Future<void>? _enCurso;
   bool _cerrado = false;
   bool _sesionRechazada = false;
+  bool _descartando = false;
 
   bool get _tieneSesion => usuario.accessToken.trim().isNotEmpty;
-  bool get _puedeSincronizar =>
+  bool get _sincronizacionActiva =>
       !_cerrado && _enPrimerPlano && _tieneSesion && !_sesionRechazada;
+  bool get _puedeSincronizar => _sincronizacionActiva && !_descartando;
 
   String? aviso(String parcela) => !_tieneSesion || _sesionRechazada
       ? 'Vuelve a iniciar sesión para sincronizar el chat.'
@@ -44,15 +59,104 @@ class ChatParcelasSync extends ChangeNotifier {
   ChatLocalRepository repositorio(String parcela) =>
       _repositorios.putIfAbsent(parcela, () => _crearRepositorio(parcela));
 
+  int get cantidadObservacionesPendientes => _observacionesPendientes.values
+      .fold(0, (total, ids) => total + ids.length);
+
+  int observacionesPendientesEn(String parcela) =>
+      _observacionesPendientes[parcela]?.length ?? 0;
+
+  List<ObservacionPendiente> get observacionesPendientes =>
+      [for (final parcela in _observacionesPendientes.values) ...parcela.values]
+        ..sort((a, b) => b.guardadaEn.compareTo(a.guardadaEn));
+
+  Future<void> guardarObservacion(
+    GrupoChatParcela grupo,
+    ObservacionCampo observacion,
+  ) async {
+    final guardados = await repositorio(grupo.publicId).guardarObservacion(
+      cuentaPublicId: grupo.cuenta.publicId,
+      destinatarios: grupo.destinatarios,
+      observacion: observacion,
+    );
+    _cambiarPendientesObservacion(grupo.publicId, {
+      ...?_observacionesPendientes[grupo.publicId],
+      ..._observacionesDe(grupo, guardados),
+    });
+  }
+
+  Map<String, ObservacionPendiente> _observacionesDe(
+    GrupoChatParcela grupo,
+    Iterable<MensajeChat> mensajes,
+  ) => {
+    for (final mensaje in mensajes)
+      if (mensaje.observacion case final observacion?)
+        mensaje.clientPublicId: (
+          clientPublicId: mensaje.clientPublicId,
+          cuentaPublicId: mensaje.remitentePublicId,
+          parcelaNombre: grupo.nombre,
+          datos: observacion,
+          guardadaEn: mensaje.creadoEn,
+        ),
+  };
+
+  void _cambiarPendientesObservacion(
+    String parcela,
+    Map<String, ObservacionPendiente> observaciones,
+  ) {
+    if (_cerrado ||
+        mapEquals(observaciones, _observacionesPendientes[parcela] ?? {})) {
+      return;
+    }
+    if (observaciones.isEmpty) {
+      _observacionesPendientes.remove(parcela);
+    } else {
+      _observacionesPendientes[parcela] = observaciones;
+    }
+    notifyListeners();
+  }
+
+  void _confirmarObservaciones(String parcela, Set<String> ids) {
+    final pendientes = _observacionesPendientes[parcela];
+    if (pendientes != null) {
+      _cambiarPendientesObservacion(parcela, {
+        for (final pendiente in pendientes.entries)
+          if (!ids.contains(pendiente.key)) pendiente.key: pendiente.value,
+      });
+    }
+  }
+
+  Future<bool> descartarObservacion(ObservacionPendiente observacion) async {
+    if (_cerrado || _descartando || !usuario.puedeCrearObservaciones) {
+      return false;
+    }
+    _descartando = true;
+    try {
+      await _enCurso;
+      final parcela = observacion.datos.parcelaPublicId;
+      final id = observacion.clientPublicId;
+      final pendiente = _observacionesPendientes[parcela]?[id];
+      if (_cerrado || pendiente == null) return false;
+      final descartada = await repositorio(parcela).descartarObservacion(
+        cuentaPublicId: pendiente.cuentaPublicId,
+        clientPublicId: id,
+      );
+      if (descartada) _confirmarObservaciones(parcela, {id});
+      return descartada;
+    } finally {
+      _descartando = false;
+    }
+  }
+
   void activar(bool enPrimerPlano) {
     _enPrimerPlano = enPrimerPlano;
     _reloj?.cancel();
     _reloj = null;
-    if (!_puedeSincronizar) return;
-    _reloj = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => unawaited(sincronizar()),
-    );
+    if (_sincronizacionActiva) {
+      _reloj = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => unawaited(sincronizar()),
+      );
+    }
     unawaited(sincronizar());
   }
 
@@ -64,15 +168,56 @@ class ChatParcelasSync extends ChangeNotifier {
   void cerrar(String parcela) => _abiertos.remove(parcela);
 
   Future<void> sincronizar() {
-    if (!_puedeSincronizar) return Future.value();
+    if (_cerrado ||
+        _descartando ||
+        !_enPrimerPlano ||
+        (!_puedeSincronizar && !usuario.puedeCrearObservaciones)) {
+      return Future.value();
+    }
     return _enCurso ??= _sincronizar().whenComplete(() => _enCurso = null);
   }
 
   Future<void> _sincronizar() async {
-    final grupos = _grupos();
+    var grupos = _grupos();
+    final pendientes = <String, List<MensajeChat>>{};
+    if (usuario.puedeCrearObservaciones) {
+      for (final grupo in grupos.values) {
+        if (_cerrado) return;
+        try {
+          final cola = await repositorio(
+            grupo.publicId,
+          ).pendientesServidor(grupo.cuenta.publicId);
+          pendientes[grupo.publicId] = cola;
+          _cambiarPendientesObservacion(
+            grupo.publicId,
+            _observacionesDe(grupo, cola),
+          );
+        } on Exception {
+          // Conserva el conteo anterior si la copia local no se pudo leer.
+        }
+      }
+    }
+    if (!_puedeSincronizar) return;
+
+    final actualizarParcelas = _actualizarParcelas;
+    if (actualizarParcelas != null &&
+        grupos.values.any(
+          (grupo) =>
+              grupo.tieneCicloActivo == null &&
+              observacionesPendientesEn(grupo.publicId) > 0,
+        )) {
+      try {
+        await actualizarParcelas();
+        grupos = _grupos();
+      } on Exception {
+        // Los borradores se enviarán cuando se pueda verificar su ciclo.
+      }
+    }
+
     final ordenados = {..._abiertos.where(grupos.containsKey), ...grupos.keys};
     for (final parcela in ordenados) {
-      if (!_puedeSincronizar || !await _sincronizarGrupo(grupos[parcela]!)) {
+      if (!_puedeSincronizar ||
+          !await _sincronizarGrupo(grupos[parcela]!, pendientes[parcela])) {
         break;
       }
     }
@@ -100,7 +245,10 @@ class ChatParcelasSync extends ChangeNotifier {
     return {for (final grupo in grupos) grupo.publicId: grupo};
   }
 
-  Future<bool> _sincronizarGrupo(GrupoChatParcela grupo) async {
+  Future<bool> _sincronizarGrupo(
+    GrupoChatParcela grupo,
+    List<MensajeChat>? pendientes,
+  ) async {
     final parcela = grupo.publicId;
     final cuenta = grupo.cuenta.publicId;
     final local = repositorio(parcela);
@@ -110,7 +258,8 @@ class ChatParcelasSync extends ChangeNotifier {
     var envioTextoNoDisponible = false;
     var envioObservacionesNoDisponible = false;
     try {
-      for (final pendiente in await local.pendientesServidor(cuenta)) {
+      for (final pendiente
+          in pendientes ?? await local.pendientesServidor(cuenta)) {
         if (!_puedeSincronizar) break;
         final esObservacion = pendiente.observacion != null;
         if (esObservacion &&
@@ -130,6 +279,9 @@ class ChatParcelasSync extends ChangeNotifier {
             mensaje: pendiente,
           );
           if (await local.guardarServidor(cuenta, [guardado])) cambio = true;
+          if (esObservacion) {
+            _confirmarObservaciones(parcela, {pendiente.clientPublicId});
+          }
         } on ChatParcelaApiException catch (error) {
           if (esObservacion && error.estado != 401) {
             envioObservacionesNoDisponible =
@@ -159,6 +311,11 @@ class ChatParcelasSync extends ChangeNotifier {
           parcelaPublicId: parcela,
         );
         if (await local.guardarServidor(cuenta, mensajes)) cambio = true;
+        _confirmarObservaciones(parcela, {
+          for (final mensaje in mensajes)
+            if (mensaje.observacion != null && mensaje.esDe(cuenta))
+              mensaje.clientPublicId,
+        });
       }
     } on ChatParcelaApiException catch (error) {
       aviso = error.mensaje;

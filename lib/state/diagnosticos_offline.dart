@@ -30,9 +30,12 @@ class DiagnosticosOffline extends ChangeNotifier
   Timer? _reloj;
   bool _primerPlano = true;
   bool _cerrado = false;
+  bool _descartando = false;
   String? _aviso;
 
-  bool get _activo => !_cerrado && _primerPlano && _trabajador.isNotEmpty;
+  bool get _enPrimerPlano =>
+      !_cerrado && _primerPlano && _trabajador.isNotEmpty;
+  bool get _activo => _enPrimerPlano && !_descartando;
   String? get aviso => _aviso;
   DiagnosticoGuardado? obtener(String id) => _guardados[id];
   List<DiagnosticoGuardado> get guardados =>
@@ -45,7 +48,7 @@ class DiagnosticosOffline extends ChangeNotifier
   void activar(bool primerPlano) {
     _primerPlano = primerPlano;
     _reloj?.cancel();
-    if (!_activo) return;
+    if (!_enPrimerPlano) return;
     unawaited(sincronizar());
     _reloj = Timer.periodic(const Duration(seconds: 15), (_) {
       if (_guardados.values.any(
@@ -105,7 +108,7 @@ class DiagnosticosOffline extends ChangeNotifier
   }
 
   Future<void> reintentar(String id) async {
-    if (_cerrado) return;
+    if (_cerrado || _descartando) return;
     final guardado = _guardados[id];
     if (guardado == null ||
         (guardado.estado != EstadoDiagnosticoLocal.porConfirmar &&
@@ -121,6 +124,28 @@ class DiagnosticosOffline extends ChangeNotifier
       _notificar();
     } finally {
       _reintentos.remove(id);
+    }
+  }
+
+  Future<bool> descartar(String id) async {
+    if (_cerrado || _descartando || _reintentos.contains(id)) return false;
+    _descartando = true;
+    try {
+      await _carga;
+      await _envio;
+      final guardado = _guardados[id];
+      if (_cerrado ||
+          guardado == null ||
+          guardado.estado == EstadoDiagnosticoLocal.enviando ||
+          guardado.estado == EstadoDiagnosticoLocal.sincronizado) {
+        return false;
+      }
+      await _local.descartar(guardado);
+      _guardados.remove(id);
+      _notificar();
+      return true;
+    } finally {
+      _descartando = false;
     }
   }
 

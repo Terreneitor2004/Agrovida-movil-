@@ -174,6 +174,30 @@ class ChatLocalRepository {
     );
   }
 
+  Future<bool> descartarObservacion({
+    required String cuentaPublicId,
+    required String clientPublicId,
+  }) {
+    final cuenta = _validarCuenta(cuentaPublicId);
+    final id = ContactoChat.normalizarId(clientPublicId);
+    if (parcelaPublicId == null || id == null) return Future.value(false);
+    return _escribir(() async {
+      final historial = await _leer(cuenta);
+      final confirmada = historial.servidor.values.any(
+        (mensaje) => mensaje.clientPublicId == id && mensaje.esDe(cuenta),
+      );
+      final pendiente = historial.cercanos.any(
+        (mensaje) =>
+            mensaje.clientPublicId == id &&
+            mensaje.esPropio(cuenta) &&
+            mensaje.observacion != null,
+      );
+      if (confirmada || !pendiente) return false;
+      await _agregar(cuenta, {'observacionDescartada': id});
+      return true;
+    });
+  }
+
   Future<List<MensajeChat>> _guardarGrupo({
     required String cuentaPublicId,
     required Iterable<ContactoChat> destinatarios,
@@ -298,6 +322,7 @@ class ChatLocalRepository {
       allowMalformed: true,
     );
     final mensajes = <String, MensajeChat>{};
+    final descartadas = <String>{};
     for (final linea in const LineSplitter().convert(contenido)) {
       if (linea.isEmpty) continue;
       final Object? datos;
@@ -328,6 +353,10 @@ class ChatLocalRepository {
         if (mensaje != null) mensajes[llave] = mensaje.conEntrega();
         continue;
       }
+      if (datos is Map && datos['observacionDescartada'] is String) {
+        descartadas.add(datos['observacionDescartada'] as String);
+        continue;
+      }
       final envios = datos is Map ? datos['envios'] : null;
       final parcela = parcelaPublicId;
       final observacion = envios is List && datos is Map && parcela != null
@@ -354,7 +383,14 @@ class ChatLocalRepository {
       }
     }
     return (
-      cercanos: mensajes.values.toList(growable: false),
+      cercanos: mensajes.values
+          .where(
+            (mensaje) =>
+                mensaje.observacion == null ||
+                !mensaje.esPropio(cuenta) ||
+                !descartadas.contains(mensaje.clientPublicId),
+          )
+          .toList(growable: false),
       servidor: servidor,
     );
   }

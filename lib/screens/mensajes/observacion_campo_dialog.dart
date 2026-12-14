@@ -86,6 +86,10 @@ class _FormularioObservacionState extends State<_FormularioObservacion> {
                             label: 'Ciclo activo',
                             icon: Icons.eco_outlined,
                             tone: AgroVidaBadgeTone.success,
+                          )
+                        else
+                          const Text(
+                            'Guardaremos el borrador. El envío espera a que se confirme un ciclo activo.',
                           ),
                       ],
                     ),
@@ -160,7 +164,7 @@ class _FormularioObservacionState extends State<_FormularioObservacion> {
         child: FilledButton.icon(
           onPressed: _guardando ? null : _registrar,
           icon: const Icon(Icons.note_add_outlined),
-          label: Text(_guardando ? 'Guardando…' : 'Registrar y enviar'),
+          label: Text(_guardando ? 'Guardando…' : 'Guardar observación'),
         ),
       ),
     ),

@@ -22,7 +22,7 @@ extension _MapaPanels on _MapaPageState {
               onTap: () => setState(() {
                 _mapScope = _MapScope.mias;
                 if (_terrenoSeleccionado != null &&
-                    !_esTerrenoPropio(_terrenoSeleccionado!)) {
+                    !_creadaPorMi(_terrenoSeleccionado!)) {
                   _terrenoSeleccionado = null;
                 }
               }),
@@ -193,7 +193,7 @@ extension _MapaPanels on _MapaPageState {
       );
     }
 
-    final ownTerrains = terrains.where(_esTerrenoPropio).length;
+    final ownTerrains = terrains.where(_creadaPorMi).length;
     final colors = Theme.of(context).colorScheme;
     return Material(
       key: const ValueKey('overview-panel'),

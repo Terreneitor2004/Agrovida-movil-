@@ -96,10 +96,26 @@ class Terreno {
         accesoAdministrativo == false;
   }
 
+  bool fueCreadoPor({
+    required String usuarioPublicId,
+    required String trabajadorPublicId,
+  }) {
+    final usuario = usuarioPublicId.trim().toLowerCase();
+    final usuarioCreador = creadoPorUsuarioPublicId?.trim().toLowerCase() ?? '';
+    if (usuario.isNotEmpty && usuarioCreador.isNotEmpty) {
+      return usuarioCreador == usuario;
+    }
+    final trabajador = trabajadorPublicId.trim().toLowerCase();
+    return trabajador.isNotEmpty &&
+        creador?.publicId.trim().toLowerCase() == trabajador;
+  }
+
   Terreno copyWith({
     int? id,
     String? parcelaPublicId,
     String? trabajadorPublicId,
+    AsignadoParcela? creador,
+    String? creadoPorUsuarioPublicId,
     bool? accesoAdministrativo,
     String? nombre,
     String? propietario,
@@ -116,8 +132,9 @@ class Terreno {
       parcelaPublicId: parcelaPublicId ?? this.parcelaPublicId,
       trabajadorPublicId: trabajadorPublicId ?? this.trabajadorPublicId,
       trabajadoresAsignados: trabajadoresAsignados,
-      creador: creador,
-      creadoPorUsuarioPublicId: creadoPorUsuarioPublicId,
+      creador: creador ?? this.creador,
+      creadoPorUsuarioPublicId:
+          creadoPorUsuarioPublicId ?? this.creadoPorUsuarioPublicId,
       tieneCicloActivo: tieneCicloActivo,
       accesoAdministrativo: accesoAdministrativo ?? this.accesoAdministrativo,
       nombre: nombre ?? this.nombre,

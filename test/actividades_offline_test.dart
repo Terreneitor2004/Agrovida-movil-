@@ -153,6 +153,42 @@ void main() {
       expect(control.actividad('riego-1')?.estado, EstadoActividad.completada);
     },
   );
+
+  test(
+    'descarta cambios de una actividad y restaura su estado confirmado',
+    () async {
+      final directorio = await Directory.systemTemp.createTemp(
+        'agrovida_descartar_actividades_',
+      );
+      addTearDown(() => directorio.delete(recursive: true));
+      var conInternet = true;
+      final cliente = MockClient((request) async {
+        if (!conInternet) throw http.ClientException('Sin conexión');
+        expect(request.method, 'GET');
+        return _listado('ASIGNADA');
+      });
+      addTearDown(cliente.close);
+      final local = _local(directorio);
+      final control = ActividadesOffline(
+        usuario: _trabajador,
+        remoto: HttpActividadApiRepository(client: cliente),
+        local: local,
+      );
+      addTearDown(control.dispose);
+
+      await control.sincronizar();
+      conInternet = false;
+      await _cambiar(control, ActividadAccion.iniciar);
+      await _cambiar(control, ActividadAccion.completar);
+      expect(control.cambiosPendientes, hasLength(2));
+      expect(await control.descartarCambios('riego-1'), isTrue);
+      expect(control.actividad('riego-1')?.estado, EstadoActividad.asignada);
+      expect((await local.leer()).pendientes, isEmpty);
+      conInternet = true;
+      await control.sincronizar();
+      expect(await control.descartarCambios('riego-1'), isFalse);
+    },
+  );
 }
 
 Future<void> _cambiar(

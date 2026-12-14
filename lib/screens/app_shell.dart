@@ -9,6 +9,7 @@ import '../data/auth_repository.dart';
 import '../data/diagnostico_repository.dart';
 import '../data/parcela_repository.dart';
 import '../models/actividad_catalogo.dart';
+import '../models/asignado_parcela.dart';
 import '../models/borradores_campo.dart';
 import '../models/terreno.dart';
 import '../models/trabajador_asignable.dart';
@@ -117,6 +118,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ChatParcelasSync(
         usuario: widget.authenticatedUser,
         terrenos: () => widget.terrenoStore.terrenos,
+        actualizarParcelas: () async {
+          final store = widget.terrenoStore;
+          if (!store.cargando && !store.sincronizando) await store.refrescar();
+        },
       )..activar(
         WidgetsBinding.instance.lifecycleState == null ||
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
@@ -217,7 +222,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final repository = widget.parcelaRepository;
     final cargarAsignables = _cargarAsignables;
     final agregarPersonal = cargarAsignables == null ? null : _agregarPersonal;
     final page = switch (_selectedIndex) {
@@ -281,10 +285,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onOpenAccount: _openAccount,
         terrenoStore: widget.terrenoStore,
         chatParcelasSync: _chatParcelas,
-        onActualizarContactos: repository is ContactosChatSyncRepository
-            ? () => (repository as ContactosChatSyncRepository)
-                  .actualizarContactos(widget.authenticatedUser)
-            : null,
       ),
     };
 
@@ -447,6 +447,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               _borradores,
               _actividades,
               _diagnosticos,
+              _chatParcelas,
             ]),
             builder: (context, _) => PendientesCuenta(
               cantidad: _totalPendientes,
@@ -461,6 +462,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int get _totalPendientes =>
       (_actividades?.cantidadPendientes ?? 0) +
       (_diagnosticos?.cantidadPendientes ?? 0) +
+      _chatParcelas.cantidadObservacionesPendientes +
       (_puedeAdministrarTerrenos
           ? _borradores.terrenos.length + _borradores.actividades.length
           : 0);
@@ -473,6 +475,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           borradores: _puedeAdministrarTerrenos ? _borradores : null,
           actividades: _actividades,
           diagnosticos: _diagnosticos,
+          chatParcelas: _chatParcelas,
           envioBorradores: _envioBorradores,
           onOpenTerrainDrafts: _abrirBorradoresTerrenos,
           onOpenActivities: _openActivities,
@@ -492,9 +495,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         message: _permisoTerrenosRequerido,
       );
     }
-    final workerPublicId = widget.authenticatedUser.workerPublicId.trim();
+    final usuario = widget.authenticatedUser;
+    final workerPublicId = usuario.workerPublicId.trim();
     final terrenoConAutor = terreno.copyWith(
       trabajadorPublicId: workerPublicId,
+      creador: AsignadoParcela(
+        publicId: workerPublicId,
+        nombre: usuario.displayName,
+        rol: usuario.role,
+      ),
+      creadoPorUsuarioPublicId: usuario.publicId.trim(),
     );
     final store = widget.terrenoStore;
     final parcelas = widget.parcelaRepository;

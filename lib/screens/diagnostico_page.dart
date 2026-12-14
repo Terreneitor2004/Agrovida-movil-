@@ -201,6 +201,10 @@ class _DiagnosticoPageState extends State<DiagnosticoPage> {
                 _DiagnosisParcelSelector(
                   terrenos: terrenosDisponibles,
                   selectedParcelaPublicId: selectedParcelaPublicId,
+                  mensajeSinParcelas:
+                      widget.authenticatedUser?.esAdministrador == true
+                      ? 'Todavía no hay parcelas creadas por ti disponibles para el diagnóstico.'
+                      : 'No hay parcelas sincronizadas. Registra una parcela para poder asociar el diagnóstico.',
                   enabled: !_isUploading && !_uploadSucceeded,
                   onChanged: (value) {
                     setState(() {
@@ -528,12 +532,19 @@ class _DiagnosticoPageState extends State<DiagnosticoPage> {
       final publicId = terreno.parcelaPublicId.trim();
       if (publicId.isNotEmpty) unique[publicId] = terreno;
     }
-    final terrenos = unique.values.toList(growable: false);
-    terrenos.sort(
+    final usuario = widget.authenticatedUser;
+    final terrenos = usuario != null && usuario.esAdministrador
+        ? unique.values.where(
+            (terreno) => terreno.fueCreadoPor(
+              usuarioPublicId: usuario.publicId,
+              trabajadorPublicId: usuario.workerPublicId,
+            ),
+          )
+        : unique.values;
+    return terrenos.toList(growable: false)..sort(
       (first, second) =>
           first.nombre.toLowerCase().compareTo(second.nombre.toLowerCase()),
     );
-    return terrenos;
   }
 
   void _onTerrenosChanged() {

@@ -343,6 +343,72 @@ void main() {
     },
   );
 
+  testWidgets('Todas muestra el catálogo y Mías identifica al creador', (
+    tester,
+  ) async {
+    const admin = AuthenticatedUser(
+      publicId: 'login-admin',
+      workerPublicId: 'worker-admin',
+      username: 'admin',
+      email: '',
+      names: 'Andrea',
+      lastNames: '',
+      role: 'Administrador',
+    );
+    final store = TerrenoStore(MapTestRepository());
+    addTearDown(store.dispose);
+    await store.configurarTrabajador(
+      workerPublicId: admin.workerPublicId,
+      esAdministrador: true,
+    );
+    for (final (nombre, creador, longitud) in [
+      ('Lote propio', admin.publicId, -90.5069),
+      ('Lote de otro administrador', 'otro-admin', -90.508),
+      ('Lote sin creador', null, -90.5058),
+    ]) {
+      await store.crear(
+        Terreno(
+          parcelaPublicId: nombre,
+          trabajadorPublicId: admin.workerPublicId,
+          creadoPorUsuarioPublicId: creador,
+          nombre: nombre,
+          propietario: '',
+          latitud: 14.6349,
+          longitud: longitud,
+          creadoEn: DateTime(2026, 12, 13),
+        ),
+      );
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MapaPage(
+            terrenoStore: store,
+            authenticatedUser: admin,
+            tileProviderFactory: MapTestTiles.new,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('3 terrenos visibles'), findsOneWidget);
+    expect(find.textContaining('1 tuyos'), findsOneWidget);
+
+    await tester.tap(find.text('Mías'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 terrenos visibles'), findsOneWidget);
+    expect(find.bySemanticsLabel('Terreno Lote propio'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Terreno Lote de otro administrador'),
+      findsNothing,
+    );
+    expect(find.bySemanticsLabel('Terreno Lote sin creador'), findsNothing);
+
+    await tester.tap(find.text('Todas'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 terrenos visibles'), findsOneWidget);
+  });
+
   testWidgets(
     'muestra el resumen seleccionado y protege terrenos de otros usuarios',
     (tester) async {

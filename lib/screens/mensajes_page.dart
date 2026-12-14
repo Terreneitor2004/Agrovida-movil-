@@ -3,37 +3,30 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/auth_repository.dart';
-import '../data/chat_local_repository.dart';
-import '../data/contactos_chat_local.dart';
 import '../models/chat_local.dart';
 import '../models/grupo_chat_parcela.dart';
 import '../state/chat_parcelas_sync.dart';
 import '../state/terreno_store.dart';
-import '../theme/agrovida_motion.dart';
 import '../widgets/app_section_header.dart';
 import 'mensajes/chat_conversacion_page.dart';
 import 'mensajes/observacion_campo_dialog.dart';
-import 'mensajes/selector_contacto_chat.dart';
+import 'mensajes/observaciones_pendientes_page.dart';
 
 part 'mensajes/mensajes_observacion.dart';
+
+enum _AccionObservaciones { nueva, pendientes }
 
 class MensajesPage extends StatefulWidget {
   const MensajesPage({
     super.key,
     required this.authenticatedUser,
     required this.onOpenAccount,
-    this.chatRepository,
-    this.contactosLocal,
-    this.onActualizarContactos,
     this.terrenoStore,
     this.chatParcelasSync,
   });
 
   final AuthenticatedUser authenticatedUser;
   final VoidCallback onOpenAccount;
-  final ChatLocalRepository? chatRepository;
-  final ContactosChatLocal? contactosLocal;
-  final Future<String?> Function()? onActualizarContactos;
   final TerrenoStore? terrenoStore;
   final ChatParcelasSync? chatParcelasSync;
 
@@ -43,13 +36,7 @@ class MensajesPage extends StatefulWidget {
 
 class _MensajesPageState extends State<MensajesPage> {
   final _busqueda = TextEditingController();
-  String _query = '';
-  bool _onlyUnread = false;
   bool _creandoObservacion = false;
-  late Future<List<ConversacionLocal>> _consulta;
-
-  ChatLocalRepository get _repository =>
-      widget.chatRepository ?? ChatLocalRepository.instance;
 
   ContactoChat? get _cuenta => ContactoChat.desdeDatos(
     widget.authenticatedUser.publicId,
@@ -62,21 +49,11 @@ class _MensajesPageState extends State<MensajesPage> {
   );
 
   @override
-  void initState() {
-    super.initState();
-    _consulta = _listar();
-  }
-
-  @override
   void didUpdateWidget(covariant MensajesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.authenticatedUser.publicId !=
-            widget.authenticatedUser.publicId ||
-        oldWidget.chatRepository != widget.chatRepository) {
+        widget.authenticatedUser.publicId) {
       _busqueda.clear();
-      _query = '';
-      _onlyUnread = false;
-      _consulta = _listar();
     }
   }
 
@@ -86,20 +63,11 @@ class _MensajesPageState extends State<MensajesPage> {
     super.dispose();
   }
 
-  Future<List<ConversacionLocal>> _listar() {
-    final cuenta = _cuenta;
-    return cuenta == null
-        ? Future.value(const [])
-        : _repository.listar(cuenta.publicId);
-  }
-
-  void _recargar() => setState(() {
-    _consulta = _listar();
-  });
-
   @override
   Widget build(BuildContext context) {
     final cuenta = _cuenta;
+    final cuentaGrupo = _cuentaGrupo;
+    final sincronizacion = widget.chatParcelasSync;
     return SafeArea(
       bottom: false,
       child: Column(
@@ -111,207 +79,109 @@ class _MensajesPageState extends State<MensajesPage> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-            child: Column(
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('messages-search-field'),
-                        controller: _busqueda,
-                        onChanged: (value) => setState(() => _query = value),
-                        decoration: const InputDecoration(
-                          hintText: 'Buscar conversación',
-                          prefixIcon: Icon(Icons.search_rounded),
-                          contentPadding: EdgeInsets.symmetric(vertical: 12),
-                        ),
-                      ),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('messages-search-field'),
+                    controller: _busqueda,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Buscar grupo de parcela',
+                      prefixIcon: Icon(Icons.search_rounded),
+                      contentPadding: EdgeInsets.symmetric(vertical: 12),
                     ),
-                    if (widget.terrenoStore case final store?)
-                      ListenableBuilder(
-                        listenable: store,
-                        builder: (context, _) => IconButton(
-                          tooltip: 'Actualizar grupos de parcelas',
-                          onPressed: store.cargando || store.sincronizando
-                              ? null
-                              : store.refrescar,
-                          icon: const Icon(Icons.refresh),
-                        ),
-                      ),
-                    if (cuenta != null)
-                      IconButton(
-                        key: const ValueKey('messages-new-conversation'),
-                        tooltip: 'Nueva conversación',
-                        onPressed: () => _nueva(cuenta),
-                        icon: const Icon(Icons.person_add_alt_1_outlined),
-                      ),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    _FilterPill(
-                      key: const ValueKey('messages-filter-all'),
-                      label: 'Todos',
-                      selected: !_onlyUnread,
-                      onTap: () => setState(() => _onlyUnread = false),
+                if (widget.terrenoStore case final store?)
+                  ListenableBuilder(
+                    listenable: store,
+                    builder: (context, _) => IconButton(
+                      tooltip: 'Actualizar grupos de parcelas',
+                      onPressed: store.cargando || store.sincronizando
+                          ? null
+                          : store.refrescar,
+                      icon: const Icon(Icons.refresh),
                     ),
-                    const SizedBox(width: 8),
-                    _FilterPill(
-                      key: const ValueKey('messages-filter-unread'),
-                      label: 'No leídos',
-                      selected: _onlyUnread,
-                      onTap: () => setState(() => _onlyUnread = true),
-                    ),
-                  ],
-                ),
+                  ),
+                if (cuenta != null &&
+                    cuentaGrupo != null &&
+                    sincronizacion != null &&
+                    widget.authenticatedUser.puedeCrearObservaciones)
+                  ListenableBuilder(
+                    listenable: sincronizacion,
+                    builder: (context, _) {
+                      final pendientes =
+                          sincronizacion.cantidadObservacionesPendientes;
+                      return PopupMenuButton<_AccionObservaciones>(
+                        key: const ValueKey('messages-observations-menu'),
+                        tooltip: 'Observaciones',
+                        icon: Badge(
+                          isLabelVisible: pendientes > 0,
+                          label: Text('$pendientes'),
+                          child: const Icon(Icons.note_alt_outlined),
+                        ),
+                        onSelected: (accion) {
+                          switch (accion) {
+                            case _AccionObservaciones.nueva:
+                              unawaited(_elegirParcelaObservacion());
+                            case _AccionObservaciones.pendientes:
+                              unawaited(_abrirObservacionesPendientes());
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: _AccionObservaciones.nueva,
+                            child: Text('Nueva observación'),
+                          ),
+                          PopupMenuItem(
+                            value: _AccionObservaciones.pendientes,
+                            child: Text('Pendientes de sincronizar'),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
               ],
             ),
           ),
           Expanded(
             child: ListenableBuilder(
-              listenable: Listenable.merge([widget.terrenoStore]),
-              builder: (context, _) => FutureBuilder<List<ConversacionLocal>>(
-                key: ValueKey(cuenta?.publicId),
-                future: _consulta,
-                builder: (context, snapshot) {
-                  if (cuenta == null) {
-                    return const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'Vuelve a iniciar sesión para identificar tu cuenta en Mensajes.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
-                  final filtro = _query.trim().toLowerCase();
-                  final cuentaGrupo = _cuentaGrupo;
-                  final grupos = _onlyUnread
-                      ? const <GrupoChatParcela>[]
-                      : _grupos(cuentaGrupo, filtro);
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData &&
-                      grupos.isEmpty) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (snapshot.hasError && grupos.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'No se pudieron leer las conversaciones guardadas.',
-                          ),
-                          TextButton(
-                            onPressed: _recargar,
-                            child: const Text('Reintentar'),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                  final conversaciones = _onlyUnread
-                      ? const <ConversacionLocal>[]
-                      : (snapshot.data ?? const <ConversacionLocal>[])
-                            .where(
-                              (item) => item.contacto.nombre
-                                  .toLowerCase()
-                                  .contains(filtro),
-                            )
-                            .toList(growable: false);
-                  if (conversaciones.isEmpty && grupos.isEmpty) {
-                    return _EmptyMessagesState(
-                      hasSearch: filtro.isNotEmpty,
-                      onlyUnread: _onlyUnread,
-                      avisoGrupos: _avisoGrupos(cuentaGrupo),
-                    );
-                  }
-                  return ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                    itemCount: grupos.length + conversaciones.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      if (index < grupos.length) {
-                        final grupo = grupos[index];
-                        return Card(
-                          clipBehavior: Clip.antiAlias,
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.fromLTRB(
-                              12,
-                              8,
-                              8,
-                              8,
-                            ),
-                            leading: const CircleAvatar(
-                              child: Icon(Icons.groups_outlined),
-                            ),
-                            title: Text(
-                              grupo.nombre,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            subtitle: Text(
-                              'Grupo de parcela · ${grupo.miembros.length} integrantes',
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget
-                                        .authenticatedUser
-                                        .puedeCrearObservaciones &&
-                                    grupo.destinatarios.isNotEmpty)
-                                  IconButton(
-                                    key: ValueKey(
-                                      'messages-create-observation-${grupo.publicId}',
-                                    ),
-                                    tooltip:
-                                        'Crear observación en ${grupo.nombre}',
-                                    onPressed: _creandoObservacion
-                                        ? null
-                                        : () => _crearObservacion(grupo),
-                                    icon: const Icon(Icons.edit_outlined),
-                                  ),
-                                const Icon(Icons.chevron_right),
-                              ],
-                            ),
-                            onTap: () => _abrirGrupo(grupo),
-                          ),
-                        );
-                      }
-                      final item = conversaciones[index - grupos.length];
-                      final ultimo = item.mensajes.last;
-                      return Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          leading: const CircleAvatar(
-                            child: Icon(Icons.person_outline),
-                          ),
-                          title: Text(
-                            item.contacto.nombre,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          subtitle: Text(
-                            ultimo.esPropio(cuenta.publicId) &&
-                                    !ultimo.entregado
-                                ? 'Pendiente · ${ultimo.texto}'
-                                : ultimo.texto,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () =>
-                              _abrir(cuenta, item.contacto, item.mensajes),
-                        ),
-                      );
-                    },
+              listenable: Listenable.merge([
+                widget.terrenoStore,
+                sincronizacion,
+              ]),
+              builder: (context, _) {
+                if (cuenta == null || cuentaGrupo == null) {
+                  return const _EmptyMessagesState(
+                    hasSearch: false,
+                    avisoGrupos:
+                        'Vuelve a iniciar sesión para identificar tu cuenta en Mensajes.',
                   );
-                },
-              ),
+                }
+                final filtro = _busqueda.text.trim().toLowerCase();
+                final grupos = _grupos(cuentaGrupo, filtro);
+                if (grupos.isEmpty) {
+                  return _EmptyMessagesState(
+                    hasSearch: filtro.isNotEmpty,
+                    avisoGrupos: _avisoGrupos(cuentaGrupo),
+                  );
+                }
+                return ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                  itemCount: grupos.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) => _GrupoParcelaTile(
+                    grupo: grupos[index],
+                    pendientes:
+                        sincronizacion?.observacionesPendientesEn(
+                          grupos[index].publicId,
+                        ) ??
+                        0,
+                    onTap: () => _abrirGrupo(grupos[index]),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -348,7 +218,7 @@ class _MensajesPageState extends State<MensajesPage> {
     );
   }
 
-  String? _avisoGrupos(ContactoChat? cuenta) {
+  String? _avisoGrupos(ContactoChat cuenta) {
     final store = widget.terrenoStore;
     if (store == null) return null;
     if (store.cargando || store.sincronizando) {
@@ -365,7 +235,7 @@ class _MensajesPageState extends State<MensajesPage> {
       widget.authenticatedUser.publicId,
     );
     if (usuarioId != null &&
-        usuarioId != cuenta?.publicId &&
+        usuarioId != cuenta.publicId &&
         store.terrenos.any(
           (terreno) =>
               ContactoChat.normalizarId(terreno.creador?.publicId) == usuarioId,
@@ -381,115 +251,61 @@ class _MensajesPageState extends State<MensajesPage> {
     }
     return null;
   }
-
-  Future<void> _nueva(ContactoChat cuenta) async {
-    final usuario = widget.authenticatedUser;
-    final directorio = widget.contactosLocal ?? ContactosChatLocal.instance;
-    final contacto = await elegirContactoChat(
-      context,
-      cuenta: cuenta,
-      leer: () =>
-          directorio.leer(cuentaPublicId: cuenta.publicId, rol: usuario.role),
-      actualizar: widget.onActualizarContactos,
-    );
-    if (!mounted ||
-        contacto == null ||
-        _cuenta?.publicId != cuenta.publicId ||
-        widget.authenticatedUser.role != usuario.role) {
-      return;
-    }
-    try {
-      final conversaciones = await _consulta;
-      if (!mounted || _cuenta?.publicId != cuenta.publicId) return;
-      final anterior = conversaciones
-          .where((item) => item.contacto.publicId == contacto.publicId)
-          .firstOrNull;
-      await _abrir(cuenta, contacto, anterior?.mensajes ?? const []);
-    } on Exception {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudieron recuperar los mensajes guardados.'),
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _abrir(
-    ContactoChat cuenta,
-    ContactoChat contacto,
-    List<MensajeChat> mensajes,
-  ) async {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ChatConversacionPage(
-          cuenta: cuenta,
-          contacto: contacto,
-          mensajes: mensajes,
-          repository: _repository,
-        ),
-      ),
-    );
-    if (mounted && _cuenta?.publicId == cuenta.publicId) _recargar();
-  }
 }
 
-class _FilterPill extends StatelessWidget {
-  const _FilterPill({
-    super.key,
-    required this.label,
-    required this.selected,
+class _GrupoParcelaTile extends StatelessWidget {
+  const _GrupoParcelaTile({
+    required this.grupo,
+    required this.pendientes,
     required this.onTap,
   });
 
-  final String label;
-  final bool selected;
+  final GrupoChatParcela grupo;
+  final int pendientes;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      animationDuration: AgroVidaMotion.duration(context, AgroVidaMotion.state),
-      color: selected ? colors.primary : colors.surface,
-      shape: StadiumBorder(
-        side: BorderSide(color: selected ? colors.primary : colors.outline),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const StadiumBorder(),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 21, vertical: 9),
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: selected ? colors.onPrimary : colors.onSurfaceVariant,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+    final estadoCiclo = switch (grupo.tieneCicloActivo) {
+      true => '',
+      false => ' · requiere ciclo activo',
+      null => ' · ciclo por verificar',
+    };
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        leading: const CircleAvatar(child: Icon(Icons.groups_outlined)),
+        title: Text(
+          grupo.nombre,
+          style: Theme.of(context).textTheme.titleSmall,
         ),
+        subtitle: Text(
+          [
+            'Grupo de parcela · ${grupo.miembros.length} integrantes',
+            if (pendientes > 0)
+              pendientes == 1
+                  ? '1 observación pendiente$estadoCiclo'
+                  : '$pendientes observaciones pendientes$estadoCiclo',
+          ].join('\n'),
+        ),
+        isThreeLine: pendientes > 0,
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
       ),
     );
   }
 }
 
 class _EmptyMessagesState extends StatelessWidget {
-  const _EmptyMessagesState({
-    required this.hasSearch,
-    required this.onlyUnread,
-    this.avisoGrupos,
-  });
+  const _EmptyMessagesState({required this.hasSearch, this.avisoGrupos});
 
   final bool hasSearch;
-  final bool onlyUnread;
   final String? avisoGrupos;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final filtered = hasSearch || onlyUnread;
     return Center(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(32, 24, 32, 24),
@@ -505,27 +321,24 @@ class _EmptyMessagesState extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                filtered
-                    ? Icons.search_off_rounded
-                    : Icons.chat_bubble_outline_rounded,
+                hasSearch ? Icons.search_off_rounded : Icons.groups_outlined,
                 size: 31,
                 color: colors.primary,
               ),
             ),
             const SizedBox(height: 16),
             Text(
-              filtered
-                  ? 'No hay conversaciones que mostrar'
-                  : 'Todavía no hay conversaciones',
+              hasSearch
+                  ? 'No hay grupos que coincidan'
+                  : 'Todavía no hay grupos',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 6),
             Text(
-              filtered
-                  ? 'Prueba con otra búsqueda o cambia el filtro seleccionado.'
-                  : avisoGrupos ??
-                        'Elige un contacto para iniciar una conversación.',
+              hasSearch
+                  ? 'Prueba con otro nombre de parcela.'
+                  : avisoGrupos ?? 'Aquí aparecen los grupos de tus parcelas.',
               textAlign: TextAlign.center,
               style: Theme.of(
                 context,

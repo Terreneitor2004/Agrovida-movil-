@@ -88,10 +88,9 @@ class ChatParcelaApi {
         )
         .timeout(_timeout);
     final datos = _respuestaJson(respuesta)['data'];
+    // El POST puede omitir la parcela. El modelo verifica su ID si viene incluido.
     final guardado = MensajeChatServidor.desdeJson(datos, parcelaPublicId);
-    if (datos is! Map ||
-        ContactoChat.normalizarId(datos['parcelPublicId']) != parcelaPublicId ||
-        guardado == null ||
+    if (guardado == null ||
         guardado.observacion != null ||
         guardado.clientPublicId != mensaje.clientPublicId ||
         guardado.texto != mensaje.texto ||

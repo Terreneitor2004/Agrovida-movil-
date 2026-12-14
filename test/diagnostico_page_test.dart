@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:agrovida_movil/data/auth_repository.dart';
 import 'package:agrovida_movil/data/terreno_repository.dart';
+import 'package:agrovida_movil/models/asignado_parcela.dart';
 import 'package:agrovida_movil/models/banana_diagnosis.dart';
 import 'package:agrovida_movil/models/banana_leaf_validation.dart';
 import 'package:agrovida_movil/models/terreno.dart';
@@ -85,6 +87,73 @@ void main() {
     );
     expect(cameraButton.onPressed, isNotNull);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('el administrador solo puede elegir parcelas que creó', (
+    tester,
+  ) async {
+    const usuario = AuthenticatedUser(
+      publicId: 'login-admin',
+      workerPublicId: 'trabajador-admin',
+      username: 'admin',
+      email: '',
+      names: 'Elena',
+      lastNames: '',
+      role: 'Administrador',
+    );
+    final store = TerrenoStore(_MemoryTerrenoRepository());
+    addTearDown(store.dispose);
+    await store.configurarTrabajador(
+      workerPublicId: usuario.workerPublicId,
+      esAdministrador: true,
+    );
+    for (final (nombre, usuarioCreador, trabajadorCreador)
+        in <(String, String?, AsignadoParcela?)>[
+          ('Parcela creada desde la web', ' LOGIN-ADMIN ', null),
+          (
+            'Parcela creada desde el teléfono',
+            null,
+            const AsignadoParcela(publicId: 'trabajador-admin'),
+          ),
+          (
+            'Parcela de otro administrador',
+            'login-ajeno',
+            const AsignadoParcela(publicId: 'trabajador-admin'),
+          ),
+          ('Parcela sin creador registrado', null, null),
+        ]) {
+      await store.crear(
+        Terreno(
+          parcelaPublicId: nombre,
+          creadoPorUsuarioPublicId: usuarioCreador,
+          creador: trabajadorCreador,
+          nombre: nombre,
+          propietario: '',
+          latitud: 14.63,
+          longitud: -90.51,
+          creadoEn: DateTime(2026, 12, 13),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DiagnosticoPage(
+            authenticatedUser: usuario,
+            terrenoStore: store,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('diagnosis-parcel-null')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Parcela creada desde la web'), findsOneWidget);
+    expect(find.text('Parcela creada desde el teléfono'), findsOneWidget);
+    expect(find.text('Parcela de otro administrador'), findsNothing);
+    expect(find.text('Parcela sin creador registrado'), findsNothing);
   });
 
   testWidgets(

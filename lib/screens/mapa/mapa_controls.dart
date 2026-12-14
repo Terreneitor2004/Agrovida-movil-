@@ -3,6 +3,15 @@
 part of '../mapa_page.dart';
 
 extension _MapaControls on _MapaPageState {
+  bool _creadaPorMi(Terreno terreno) {
+    final usuario = widget.authenticatedUser;
+    return usuario != null &&
+        terreno.fueCreadoPor(
+          usuarioPublicId: usuario.publicId,
+          trabajadorPublicId: usuario.workerPublicId,
+        );
+  }
+
   bool _esTerrenoPropio(Terreno terrain) =>
       widget.authenticatedUser?.tieneParcelaAsignada(
         terrain.trabajadorPublicId,

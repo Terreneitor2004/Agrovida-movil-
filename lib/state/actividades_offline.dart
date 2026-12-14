@@ -33,13 +33,17 @@ class ActividadesOffline extends ChangeNotifier
   int _vistas = 0;
   bool _primerPlano = true;
   bool _cerrado = false;
+  bool _descartando = false;
   String? _errorLocal;
   String? _avisoServidor;
 
   bool get _puedeConsultar =>
       usuario.puedeCrearActividades || usuario.puedeEjecutarActividades;
-  bool get _activo => !_cerrado && _primerPlano && _puedeConsultar;
+  bool get _enPrimerPlano => !_cerrado && _primerPlano && _puedeConsultar;
+  bool get _activo => _enPrimerPlano && !_descartando;
   int get cantidadPendientes => _datos.pendientes.length;
+  List<CambioActividadPendiente> get cambiosPendientes =>
+      List.unmodifiable(_datos.pendientes);
   int get cantidadRechazados =>
       _datos.pendientes.where((cambio) => cambio.error != null).length;
   bool get tieneListadoGuardado => _datos.descargadas;
@@ -87,7 +91,7 @@ class ActividadesOffline extends ChangeNotifier
   void activar(bool primerPlano) {
     _primerPlano = primerPlano;
     _reloj?.cancel();
-    if (!_activo) return;
+    if (!_enPrimerPlano) return;
     _reloj = Timer.periodic(const Duration(seconds: 15), (_) {
       if (_vistas > 0 || cantidadPendientes > 0 || !_datos.descargadas) {
         unawaited(sincronizar());
@@ -170,6 +174,25 @@ class ActividadesOffline extends ChangeNotifier
     await (_enCurso = _sincronizar(
       reintentarRechazados,
     ).whenComplete(() => _enCurso = null));
+  }
+
+  Future<bool> descartarCambios(String actividadId) async {
+    if (_cerrado || _descartando) return false;
+    _descartando = true;
+    try {
+      await _enCurso;
+      var descartados = false;
+      await _guardar((datos) {
+        final restantes = datos.pendientes
+            .where((cambio) => !_mismaActividad(cambio, actividadId))
+            .toList(growable: false);
+        descartados = restantes.length != datos.pendientes.length;
+        return descartados ? datos.copyWith(pendientes: restantes) : datos;
+      });
+      return descartados;
+    } finally {
+      _descartando = false;
+    }
   }
 
   Future<void> _sincronizar(bool reintentarRechazados) async {

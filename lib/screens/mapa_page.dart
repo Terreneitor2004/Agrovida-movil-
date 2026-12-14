@@ -195,7 +195,7 @@ class _MapaPageState extends State<MapaPage> {
                     )
                     .toList(growable: false)
               : _mapScope == _MapScope.mias
-              ? terrenos.where(_esTerrenoPropio).toList(growable: false)
+              ? terrenos.where(_creadaPorMi).toList(growable: false)
               : terrenos;
           final terrenoSeleccionado = _terrenoVigente(terrenosVisibles);
           return Stack(

@@ -1,6 +1,5 @@
 import 'package:agrovida_movil/data/auth_repository.dart';
 import 'package:agrovida_movil/data/chat_local_repository.dart';
-import 'package:agrovida_movil/data/contactos_chat_local.dart';
 import 'package:agrovida_movil/data/parcela_repository.dart';
 import 'package:agrovida_movil/data/terreno_repository.dart';
 import 'package:agrovida_movil/models/asignado_parcela.dart';
@@ -15,12 +14,11 @@ import 'package:agrovida_movil/state/chat_parcelas_sync.dart';
 import 'package:agrovida_movil/state/terreno_store.dart';
 import 'package:agrovida_movil/theme/agrovida_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
-    'solo el supervisor crea observaciones en su parcela desde Mensajes',
+    'el supervisor guarda y consulta observaciones pendientes desde el menú',
     (tester) async {
       const trabajadorId = '35ecf44e-cdba-40e6-8f07-f5d9deb2ec9e';
       AuthenticatedUser usuarioConRol(String rol) => AuthenticatedUser(
@@ -52,7 +50,12 @@ void main() {
       final store = TerrenoStore(
         _ParcelasGuardadas([
           Terreno.fromMap({...norte.toMap(), 'tiene_ciclo_activo': 0}),
-          norte.copyWith(parcelaPublicId: surId, nombre: 'Lote Sur'),
+          Terreno.fromMap({
+            ...norte
+                .copyWith(parcelaPublicId: surId, nombre: 'Lote Sur')
+                .toMap(),
+            'tiene_ciclo_activo': null,
+          }),
         ]),
       );
       addTearDown(store.dispose);
@@ -61,14 +64,24 @@ void main() {
         esAdministrador: usuario.esAdministrador,
       );
       for (final rol in ['Trabajador', 'Administrador']) {
+        final otroUsuario = usuarioConRol(rol);
+        final otroSync = ChatParcelasSync(
+          usuario: otroUsuario,
+          terrenos: () => store.terrenos,
+        );
+        addTearDown(otroSync.dispose);
         await tester.pumpWidget(
-          _app(_ChatEnMemoria(), user: usuarioConRol(rol), terrenoStore: store),
+          _app(
+            user: otroUsuario,
+            terrenoStore: store,
+            chatParcelasSync: otroSync,
+          ),
         );
         await tester.pumpAndSettle();
         expect(find.text('Lote Norte'), findsOneWidget);
         expect(find.text('Lote Sur'), findsOneWidget);
-        expect(find.byTooltip('Crear observación en Lote Norte'), findsNothing);
-        expect(find.byTooltip('Crear observación en Lote Sur'), findsNothing);
+        expect(find.byTooltip('Observaciones'), findsNothing);
+        expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
       }
       final repositorios = <String, _ObservacionesEnMemoria>{};
       final sincronizacion = ChatParcelasSync(
@@ -81,36 +94,40 @@ void main() {
 
       await tester.pumpWidget(
         _app(
-          _ChatEnMemoria(),
           user: usuario,
           terrenoStore: store,
           chatParcelasSync: sincronizacion,
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Crear observación en Lote Norte'), findsOneWidget);
-      expect(find.byTooltip('Crear observación en Lote Sur'), findsOneWidget);
-      expect(find.byType(FloatingActionButton), findsNothing);
-      await tester.tap(find.byTooltip('Crear observación en Lote Norte'));
-      await tester.pumpAndSettle();
-      expect(find.text('Crear observación'), findsNothing);
-      expect(
-        find.text(
-          'La parcela necesita un ciclo de cultivo activo para registrar observaciones.',
-        ),
-        findsOneWidget,
-      );
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
+      expect(find.byTooltip('Crear observación en Lote Sur'), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('messages-search-field')),
         'Lote Sur',
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Crear observación en Lote Sur'));
+      expect(find.text('Lote Norte'), findsNothing);
+      await tester.tap(find.byTooltip('Observaciones'));
       await tester.pumpAndSettle();
-      expect(find.text('Elige la parcela'), findsNothing);
+      await tester.tap(find.text('Nueva observación'));
+      await tester.pumpAndSettle();
+
+      final selector = find.byType(AlertDialog);
+      final sinCiclo = find.descendant(
+        of: selector,
+        matching: find.widgetWithText(ListTile, 'Lote Norte'),
+      );
+      expect(tester.widget<ListTile>(sinCiclo).onTap, isNull);
+      await tester.tap(
+        find.descendant(of: selector, matching: find.text('Lote Sur')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Parcela · Lote Sur'), findsOneWidget);
+      expect(
+        find.textContaining('se confirme un ciclo activo'),
+        findsOneWidget,
+      );
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Título'),
         'Revisión del sector sur',
@@ -119,13 +136,13 @@ void main() {
         find.widgetWithText(TextFormField, 'Descripción'),
         'Hay hojas dañadas.',
       );
-      await tester.tap(find.text('Registrar y enviar'));
+      await tester.tap(find.text('Guardar observación'));
       await tester.pumpAndSettle();
 
       expect(find.text('Mensajes'), findsOneWidget);
       expect(find.text('Observación guardada en el teléfono.'), findsOneWidget);
-      expect(find.byTooltip('Crear observación en Lote Sur'), findsOneWidget);
-      expect(repositorios.containsKey(norteId), isFalse);
+      expect(find.textContaining('1 observación pendiente'), findsOneWidget);
+      expect(repositorios[norteId]?.guardados ?? [], isEmpty);
       expect(
         repositorios[surId]!.guardados.single.observacion?.parcelaPublicId,
         surId,
@@ -134,6 +151,18 @@ void main() {
         repositorios[surId]!.guardados.single.remitentePublicId,
         usuario.workerPublicId,
       );
+
+      await tester.tap(find.byTooltip('Observaciones'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pendientes de sincronizar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Observaciones pendientes'), findsOneWidget);
+      expect(find.text('Lote Sur · General'), findsOneWidget);
+      await tester.tap(find.text('Revisión del sector sur'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hay hojas dañadas.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
       final repo = repositorios[surId]!;
       final pendiente = repo.guardados.single;
@@ -190,7 +219,7 @@ void main() {
       expect(find.text('Observación remota'), findsNothing);
       expect(find.text('Revisada desde la web.'), findsNothing);
       expect(find.text('Observación guardada en el teléfono.'), findsNothing);
-      expect(find.byTooltip('Crear observación en Lote Sur'), findsNothing);
+      expect(find.byTooltip('Observaciones'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -224,7 +253,7 @@ void main() {
     await tester.tap(find.text('Crear observación'));
     await tester.pumpAndSettle();
     expect(find.text('Parcela · Lote Norte'), findsOneWidget);
-    await tester.tap(find.text('Registrar y enviar'));
+    await tester.tap(find.text('Guardar observación'));
     await tester.pumpAndSettle();
     expect(find.text('Escribe el título.'), findsOneWidget);
     expect(enviado, isNull);
@@ -243,8 +272,11 @@ void main() {
     );
     final atencion = find.byType(SwitchListTile);
     await tester.ensureVisible(atencion);
+    await tester.pumpAndSettle();
     await tester.tap(atencion);
-    await tester.tap(find.text('Registrar y enviar'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(atencion).value, isTrue);
+    await tester.tap(find.text('Guardar observación'));
     await tester.pumpAndSettle();
     expect(enviado, {
       'parcelaPublicId': parcela,
@@ -253,7 +285,7 @@ void main() {
       'categoria': 'SANIDAD',
       'requiereAtencion': true,
     });
-    expect(find.text('Registrar y enviar'), findsNothing);
+    expect(find.text('Guardar observación'), findsNothing);
   });
 
   testWidgets(
@@ -303,9 +335,7 @@ void main() {
         remoteRepository: servidor,
       );
 
-      await tester.pumpWidget(
-        _app(_ChatEnMemoria(), user: admin, terrenoStore: store),
-      );
+      await tester.pumpWidget(_app(user: admin, terrenoStore: store));
       await tester.pumpAndSettle();
       expect(
         find.text('Algunas parcelas llegaron sin información de su creador.'),
@@ -344,156 +374,34 @@ void main() {
     },
   );
 
-  testWidgets('muestra Mensajes sin conversaciones de ejemplo', (tester) async {
-    await tester.pumpWidget(_app(_ChatEnMemoria()));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Mensajes muestra grupos sin acceso a conversaciones individuales',
+    (tester) async {
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
 
-    expect(find.text('Mensajes'), findsOneWidget);
-    expect(find.text('Buscar conversación'), findsOneWidget);
-    expect(find.text('Todos'), findsOneWidget);
-    expect(find.text('No leídos'), findsOneWidget);
-    expect(find.text('Todavía no hay conversaciones'), findsOneWidget);
-    expect(find.text('Carlos López'), findsNothing);
-    expect(find.text('María Torres'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('messages-filter-unread')));
-    await tester.pumpAndSettle();
-    expect(find.text('No hay conversaciones que mostrar'), findsOneWidget);
-  });
-
-  testWidgets('busca una cuenta guardada y abre el chat por su nombre', (
-    tester,
-  ) async {
-    final directorio = _DirectorioGuardado();
-    await tester.pumpWidget(_app(_ChatEnMemoria(), directorio: directorio));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('messages-new-conversation')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Código de contacto'), findsNothing);
-    expect(find.text('Carlos López'), findsOneWidget);
-    final campo = find.widgetWithText(TextField, 'Buscar por nombre');
-    await tester.enterText(campo, 'LUCÍA');
-    await tester.pumpAndSettle();
-    expect(find.text('Carlos López'), findsNothing);
-    await tester.tap(find.text('Lucía Pérez'));
-    await tester.pumpAndSettle();
-    expect(find.text('Lucía Pérez'), findsOneWidget);
-    expect(find.text('Conectar cerca'), findsOneWidget);
-    expect(directorio.cuentaConsultada, _user.publicId);
-    expect(directorio.rolConsultado, _user.role);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('muestra el error de actualización y mantiene los contactos', (
-    tester,
-  ) async {
-    const aviso = 'El servidor rechazó el acceso a contactos (HTTP 401).';
-    await tester.pumpWidget(
-      _app(_ChatEnMemoria(), actualizar: () async => aviso),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('messages-new-conversation')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Actualizar'));
-    await tester.pumpAndSettle();
-
-    expect(find.text(aviso), findsOneWidget);
-    expect(find.text('Lucía Pérez'), findsOneWidget);
-  });
-
-  testWidgets('copia el código de la cuenta y guarda un mensaje pendiente', (
-    tester,
-  ) async {
-    final repository = _ChatEnMemoria();
-    final plataforma = tester.binding.defaultBinaryMessenger;
-    String? codigoCopiado;
-    plataforma.setMockMethodCallHandler(SystemChannels.platform, (
-      llamada,
-    ) async {
-      if (llamada.method == 'Clipboard.setData') {
-        codigoCopiado = (llamada.arguments as Map)['text'] as String;
-      }
-      return null;
-    });
-    addTearDown(
-      () => plataforma.setMockMethodCallHandler(SystemChannels.platform, null),
-    );
-
-    await tester.pumpWidget(_app(repository));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('messages-new-conversation')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Usar código'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Copiar mi código'));
-    await tester.pumpAndSettle();
-    expect(ContactoChat.desdeCodigo(codigoCopiado!)?.publicId, _user.publicId);
-    expect(find.text('Código copiado.'), findsOneWidget);
-
-    final campo = find.widgetWithText(TextFormField, 'Código de contacto');
-    await tester.enterText(campo, codigoCopiado!);
-    await tester.tap(find.text('Abrir conversación'));
-    await tester.pumpAndSettle();
-    expect(find.text('Pide el código a otra persona.'), findsOneWidget);
-
-    await tester.enterText(
-      campo,
-      const ContactoChat(publicId: _otraCuentaId, nombre: 'Lucía Pérez').codigo,
-    );
-    await tester.tap(find.text('Abrir conversación'));
-    await tester.pumpAndSettle();
-    expect(find.text('Lucía Pérez'), findsOneWidget);
-    expect(find.text('Conectar cerca'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField), 'Revisa el lote norte.');
-    await tester.pump();
-    await tester.tap(find.byTooltip('Enviar mensaje'));
-    await tester.pumpAndSettle();
-    expect(find.text('Revisa el lote norte.'), findsOneWidget);
-    expect(find.textContaining(' · Pendiente'), findsOneWidget);
-
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('Pendiente · Revisa el lote norte.'), findsOneWidget);
-
-    await tester.pumpWidget(_app(repository, user: _otraCuenta));
-    await tester.pumpAndSettle();
-    expect(find.text('Lucía Pérez'), findsNothing);
-    expect(find.text('Todavía no hay conversaciones'), findsOneWidget);
-
-    await tester.pumpWidget(_app(repository));
-    await tester.pumpAndSettle();
-    expect(find.text('Pendiente · Revisa el lote norte.'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.text('Mensajes'), findsOneWidget);
+      expect(find.text('Buscar grupo de parcela'), findsOneWidget);
+      expect(find.text('Todavía no hay grupos'), findsOneWidget);
+      expect(find.text('No leídos'), findsNothing);
+      expect(find.byTooltip('Nueva conversación'), findsNothing);
+      expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
+    },
+  );
 }
 
 const _otraCuentaId = '10d016a6-a6f5-4cad-97a1-fea690b635de';
 const _user = AuthenticatedUser(
   publicId: 'd64bfccd-d5d7-4fc1-96a9-0eac7d56370a',
-  workerPublicId: 'worker-andree',
+  workerPublicId: '35ecf44e-cdba-40e6-8f07-f5d9deb2ec9e',
   username: 'andree',
   email: 'andree@finca.com',
   names: 'Andree',
   lastNames: 'Sánchez',
   role: 'Administrador',
 );
-const _otraCuenta = AuthenticatedUser(
-  publicId: _otraCuentaId,
-  workerPublicId: 'worker-lucia',
-  username: 'lucia',
-  email: '',
-  names: 'Lucía',
-  lastNames: 'Pérez',
-  role: 'Trabajador',
-);
-
-Widget _app(
-  ChatLocalRepository repository, {
+Widget _app({
   AuthenticatedUser user = _user,
-  ContactosChatLocal? directorio,
-  Future<String?> Function()? actualizar,
   TerrenoStore? terrenoStore,
   ChatParcelasSync? chatParcelasSync,
 }) => MaterialApp(
@@ -502,9 +410,6 @@ Widget _app(
     body: MensajesPage(
       authenticatedUser: user,
       onOpenAccount: () {},
-      chatRepository: repository,
-      contactosLocal: directorio ?? _DirectorioGuardado(),
-      onActualizarContactos: actualizar,
       terrenoStore: terrenoStore,
       chatParcelasSync: chatParcelasSync,
     ),
@@ -531,63 +436,6 @@ class _ParcelasRemotas implements ParcelaSyncRepository {
   }) async => ParcelasListadoResult(isSuccess: true, parcelas: parcelas);
 }
 
-class _DirectorioGuardado extends Fake implements ContactosChatLocal {
-  String? cuentaConsultada;
-  String? rolConsultado;
-
-  @override
-  Future<List<ContactoChat>?> leer({
-    required String cuentaPublicId,
-    required String rol,
-  }) async {
-    cuentaConsultada = cuentaPublicId;
-    rolConsultado = rol;
-    return const [
-      ContactoChat(
-        publicId: '2db9d12e-e18c-4709-b128-4036e10ded9a',
-        nombre: 'Carlos López',
-      ),
-      ContactoChat(publicId: _otraCuentaId, nombre: 'Lucía Pérez'),
-    ];
-  }
-}
-
-class _ChatEnMemoria extends Fake implements ChatLocalRepository {
-  final _mensajes = <MensajeChat>[];
-
-  @override
-  Future<List<ConversacionLocal>> listar(String cuentaPublicId) async {
-    final mensajes = _mensajes
-        .where((mensaje) => mensaje.remitentePublicId == cuentaPublicId)
-        .toList();
-    return mensajes.isEmpty
-        ? []
-        : [
-            ConversacionLocal(
-              contacto: mensajes.first.destinatario,
-              mensajes: mensajes,
-            ),
-          ];
-  }
-
-  @override
-  Future<MensajeChat> guardar({
-    required String cuentaPublicId,
-    required ContactoChat destinatario,
-    required String texto,
-  }) async {
-    final mensaje = MensajeChat(
-      clientPublicId: 'mensaje-1',
-      remitentePublicId: cuentaPublicId,
-      destinatario: destinatario,
-      texto: texto,
-      creadoEn: DateTime(2026, 12, 5, 9),
-    );
-    _mensajes.add(mensaje);
-    return mensaje;
-  }
-}
-
 class _ObservacionesEnMemoria extends Fake implements ChatLocalRepository {
   final guardados = <MensajeChat>[];
   final historial = <MensajeGrupoChat>[];
@@ -611,6 +459,10 @@ class _ObservacionesEnMemoria extends Fake implements ChatLocalRepository {
     ]);
     return guardados;
   }
+
+  @override
+  Future<List<MensajeChat>> pendientesServidor(String cuentaPublicId) async =>
+      List.of(guardados);
 
   @override
   Future<List<MensajeGrupoChat>> listarGrupo(String cuentaPublicId) async => [

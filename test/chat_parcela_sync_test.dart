@@ -256,6 +256,17 @@ void main() {
       );
       final uuid = envios.first.clientPublicId;
       expect(envios.map((mensaje) => mensaje.clientPublicId), [uuid, uuid]);
+      final otroEnvio = await local.guardarObservacion(
+        cuentaPublicId: cuenta.publicId,
+        destinatarios: [administradora],
+        observacion: const ObservacionCampo(
+          parcelaPublicId: _parcela,
+          titulo: 'Borrador que se descarta',
+          texto: 'Observación guardada por error.',
+          categoria: CategoriaObservacionCampo.general,
+          requiereAtencion: false,
+        ),
+      );
 
       await local.guardarRecibido(
         cuenta: cuenta,
@@ -361,24 +372,55 @@ void main() {
         });
       });
       addTearDown(cliente.close);
-      var tieneCicloActivo = false;
+      bool? tieneCicloActivo = false;
+      var hayConexion = false;
+      var verificacionesDeCiclo = 0;
       final sincronizacion = ChatParcelasSync(
         usuario: _usuarioConRol('Supervisor'),
         api: ChatParcelaApi(client: cliente),
         terrenos: () => [_terreno(tieneCicloActivo: tieneCicloActivo)],
         crearRepositorio: (_) => local,
+        actualizarParcelas: () async {
+          verificacionesDeCiclo++;
+          if (hayConexion) tieneCicloActivo = true;
+        },
       );
       addTearDown(sincronizacion.dispose);
 
       await sincronizacion.sincronizar();
       expect(intentos, isEmpty);
+      expect(verificacionesDeCiclo, 0);
+      expect(sincronizacion.cantidadObservacionesPendientes, 2);
+      final descartable = sincronizacion.observacionesPendientes.singleWhere(
+        (pendiente) =>
+            pendiente.clientPublicId == otroEnvio.single.clientPublicId,
+      );
+      expect(await sincronizacion.descartarObservacion(descartable), isTrue);
+      expect(
+        (await abrirHistorial().pendientesServidor(
+          cuenta.publicId,
+        )).map((mensaje) => mensaje.clientPublicId),
+        [uuid],
+      );
+      expect(sincronizacion.cantidadObservacionesPendientes, 1);
+      final pendiente = sincronizacion.observacionesPendientes.single;
+      expect(pendiente.clientPublicId, uuid);
+      expect(pendiente.parcelaNombre, 'Parcela de prueba');
+      expect(pendiente.datos, observacion);
       expect(
         (await local.pendientesServidor(cuenta.publicId)).single.clientPublicId,
         uuid,
       );
-      tieneCicloActivo = true;
+      tieneCicloActivo = null;
+      await sincronizacion.sincronizar();
+      expect(verificacionesDeCiclo, 1);
+      expect(intentos, isEmpty);
+      expect(sincronizacion.observacionesPendientesEn(_parcela), 1);
+
+      hayConexion = true;
 
       await sincronizacion.sincronizar();
+      expect(verificacionesDeCiclo, 2);
       expect(
         (await local.pendientesServidor(cuenta.publicId)).single.clientPublicId,
         uuid,
@@ -392,6 +434,9 @@ void main() {
       expect(sincronizacion.aviso(_parcela), isNull);
       await sincronizacion.sincronizar();
       expect(await local.pendientesServidor(cuenta.publicId), isEmpty);
+      expect(sincronizacion.cantidadObservacionesPendientes, 0);
+      expect(sincronizacion.observacionesPendientes, isEmpty);
+      expect(await sincronizacion.descartarObservacion(pendiente), isFalse);
       expect(
         (await local.listarGrupo(cuenta.publicId))
             .singleWhere((item) => item.clientPublicId == uuid)
@@ -502,7 +547,10 @@ void main() {
           });
           intentoIds.add(contenido['client_public_id']! as String);
           if (intentoIds.length == 1) throw http.ClientException('Sin red');
-          return _respuesta({'success': true, 'data': mensajePropio});
+          return _respuesta({
+            'success': true,
+            'data': {...mensajePropio}..remove('parcelPublicId'),
+          });
         }
         consultas++;
         expect(request.method, 'GET');
@@ -559,7 +607,7 @@ void main() {
   );
 }
 
-Terreno _terreno({bool tieneCicloActivo = true}) => Terreno(
+Terreno _terreno({bool? tieneCicloActivo = true}) => Terreno(
   parcelaPublicId: _parcela,
   trabajadorPublicId: _trabajador,
   creadoPorUsuarioPublicId: _admin,

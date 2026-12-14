@@ -1,15 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../data/actividades_local.dart';
 import '../data/diagnosticos_local.dart';
 import '../state/actividades_offline.dart';
 import '../state/borradores_campo.dart';
+import '../state/chat_parcelas_sync.dart';
 import '../state/diagnosticos_offline.dart';
 import '../state/envio_borradores_campo.dart';
 import '../state/terreno_store.dart';
 import '../theme/agrovida_format.dart';
 import '../theme/agrovida_motion.dart';
 import '../widgets/agrovida_badge.dart';
+import '../widgets/descartar_envio.dart';
 import 'diagnostico_page.dart';
+import 'mensajes/observaciones_pendientes_page.dart';
+
+typedef _EnvioDescartable = ({
+  String titulo,
+  String detalle,
+  Future<bool> Function() descartar,
+});
 
 class PendientesCuenta extends StatelessWidget {
   const PendientesCuenta({
@@ -46,6 +58,7 @@ class TrabajoSinInternetPage extends StatefulWidget {
     required this.borradores,
     required this.actividades,
     required this.diagnosticos,
+    this.chatParcelas,
     this.envioBorradores,
     required this.onOpenTerrainDrafts,
     required this.onOpenActivities,
@@ -55,6 +68,7 @@ class TrabajoSinInternetPage extends StatefulWidget {
   final BorradoresCampo? borradores;
   final ActividadesOffline? actividades;
   final DiagnosticosOffline? diagnosticos;
+  final ChatParcelasSync? chatParcelas;
   final EnvioBorradoresCampo? envioBorradores;
   final VoidCallback onOpenTerrainDrafts;
   final VoidCallback onOpenActivities;
@@ -65,6 +79,12 @@ class TrabajoSinInternetPage extends StatefulWidget {
 
 class _TrabajoSinInternetPageState extends State<TrabajoSinInternetPage> {
   bool _actualizando = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.chatParcelas?.sincronizar());
+  }
 
   Future<void> _actualizar() async {
     if (_actualizando || widget.terrenoStore.sincronizando) return;
@@ -78,8 +98,93 @@ class _TrabajoSinInternetPageState extends State<TrabajoSinInternetPage> {
           diagnosticos.sincronizar(),
         if (widget.envioBorradores case final envio?) envio.sincronizar(),
       ]);
+      await widget.chatParcelas?.sincronizar();
     } finally {
       if (mounted) setState(() => _actualizando = false);
+    }
+  }
+
+  Future<void> _descartarEnvio() async {
+    final actividades = widget.actividades;
+    final diagnosticos = widget.diagnosticos;
+    final chat = widget.chatParcelas;
+    final cambiosPorActividad = <String, List<CambioActividadPendiente>>{};
+    for (final cambio in actividades?.cambiosPendientes ?? const []) {
+      (cambiosPorActividad[cambio.actividadId.toLowerCase()] ??= []).add(
+        cambio,
+      );
+    }
+    final opciones = <_EnvioDescartable>[
+      if (actividades != null)
+        for (final entrada in cambiosPorActividad.entries)
+          (
+            titulo:
+                actividades.actividad(entrada.key)?.titulo ??
+                'Actividad no disponible',
+            detalle: entrada.value
+                .map((cambio) => cambio.accion.label)
+                .join(', '),
+            descartar: () => actividades.descartarCambios(entrada.key),
+          ),
+      if (diagnosticos != null)
+        for (final registro in diagnosticos.guardados)
+          if (registro.estado != EstadoDiagnosticoLocal.sincronizado &&
+              registro.estado != EstadoDiagnosticoLocal.enviando)
+            (
+              titulo: 'Diagnóstico de ${registro.upload.parcelaNombre}',
+              detalle:
+                  '${registro.estado.etiqueta} · ${AgroVidaFormat.fechaYHora(registro.upload.capturedAt)}',
+              descartar: () => diagnosticos.descartar(registro.id),
+            ),
+      if (chat != null)
+        for (final observacion in chat.observacionesPendientes)
+          (
+            titulo: observacion.datos.titulo,
+            detalle:
+                'Observación de ${observacion.parcelaNombre} · ${AgroVidaFormat.fechaYHora(observacion.guardadaEn)}',
+            descartar: () => chat.descartarObservacion(observacion),
+          ),
+    ];
+    if (opciones.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No hay envíos disponibles para descartar.'),
+        ),
+      );
+      return;
+    }
+    final envio = await showDialog<_EnvioDescartable>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Elegí el envío que querés descartar'),
+        children: [
+          for (final opcion in opciones)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(opcion),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(opcion.titulo),
+                  Text(
+                    opcion.detalle,
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+    if (envio != null && mounted) {
+      await confirmarDescarteEnvio(
+        context,
+        titulo: envio.titulo,
+        descartar: envio.descartar,
+      );
     }
   }
 
@@ -100,6 +205,7 @@ class _TrabajoSinInternetPageState extends State<TrabajoSinInternetPage> {
             borradores,
             actividades,
             diagnosticos,
+            widget.chatParcelas,
           ]),
           builder: (context, _) {
             final ultima = store.lastSyncedAt;
@@ -108,6 +214,8 @@ class _TrabajoSinInternetPageState extends State<TrabajoSinInternetPage> {
             final actualizar = _actualizando || store.sincronizando;
             final cambiosActividades = actividades?.cantidadPendientes ?? 0;
             final rechazados = actividades?.cantidadRechazados ?? 0;
+            final observacionesPendientes =
+                widget.chatParcelas?.cantidadObservacionesPendientes ?? 0;
             final registros =
                 diagnosticos?.guardados ?? const <DiagnosticoGuardado>[];
             final pendientes = registros.where(
@@ -196,13 +304,48 @@ class _TrabajoSinInternetPageState extends State<TrabajoSinInternetPage> {
                   style: theme.textTheme.titleLarge,
                 ),
                 const SizedBox(height: 8),
-                if (cambiosActividades == 0 && pendientes.isEmpty)
+                if (cambiosActividades > 0 ||
+                    pendientes.isNotEmpty ||
+                    observacionesPendientes > 0)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _descartarEnvio,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Descartar envíos'),
+                    ),
+                  ),
+                if (cambiosActividades == 0 &&
+                    pendientes.isEmpty &&
+                    observacionesPendientes == 0)
                   const Card(
                     child: ListTile(
                       leading: Icon(Icons.check_circle_outline),
                       title: Text('Sin envíos pendientes'),
                     ),
                   ),
+                if (observacionesPendientes > 0) ...[
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.note_alt_outlined),
+                      title: const Text('Observaciones de campo'),
+                      subtitle: Text(
+                        observacionesPendientes == 1
+                            ? '1 pendiente de sincronizar'
+                            : '$observacionesPendientes pendientes de sincronizar',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => ObservacionesPendientesPage(
+                            sincronizacion: widget.chatParcelas!,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (cambiosActividades > 0) ...[
                   Card(
                     clipBehavior: Clip.antiAlias,
