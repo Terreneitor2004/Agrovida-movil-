@@ -58,18 +58,6 @@ class CuentaPage extends StatelessWidget {
                 const SizedBox(height: 8),
                 panel,
               ],
-              const SizedBox(height: 24),
-              Text('Seguridad', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 8),
-              Card(
-                clipBehavior: Clip.antiAlias,
-                child: _AccountRow(
-                  icon: Icons.shield_outlined,
-                  title: 'Cambiar contraseña',
-                  showChevron: true,
-                  onTap: () => _showPasswordNotice(context),
-                ),
-              ),
             ],
           ),
         ),
@@ -101,18 +89,6 @@ class CuentaPage extends StatelessWidget {
   void _openSection(BuildContext context, int index) {
     Navigator.of(context).pop();
     onOpenSection(index);
-  }
-
-  void _showPasswordNotice(BuildContext context) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text(
-            'El cambio de contraseña estará disponible cuando el servicio de seguridad esté habilitado.',
-          ),
-        ),
-      );
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -272,14 +248,12 @@ class _AccountRow extends StatelessWidget {
     required this.icon,
     required this.title,
     this.trailingText,
-    this.showChevron = false,
     this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String? trailingText;
-  final bool showChevron;
   final VoidCallback? onTap;
 
   @override
@@ -308,8 +282,6 @@ class _AccountRow extends StatelessWidget {
                   context,
                 ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
               ),
-            if (showChevron)
-              Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
           ],
         ),
       ),

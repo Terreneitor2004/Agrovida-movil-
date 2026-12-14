@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../data/auth_repository.dart';
 import '../theme/agrovida_motion.dart';
 import '../theme/agrovida_theme.dart';
-import 'password_recovery_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({
@@ -320,11 +319,6 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _isEntering ? null : _openPasswordRecovery,
-                  child: const Text('¿Olvidó su contraseña?'),
-                ),
                 const SizedBox(height: 16),
                 Text(
                   '¿Necesita acceso? Solicítelo a su administrador.\nAgroVida v1.0',
@@ -401,14 +395,5 @@ class _LoginPageState extends State<LoginPage> {
       _isEntering = false;
       _loginError = result.message ?? 'No se pudo iniciar sesión.';
     });
-  }
-
-  void _openPasswordRecovery() {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (context) =>
-            PasswordRecoveryPage(initialEmail: _usuarioController.text.trim()),
-      ),
-    );
   }
 }

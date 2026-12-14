@@ -157,7 +157,7 @@ void main() {
     expect(find.byTooltip('Ocultar contraseña'), findsOneWidget);
   });
 
-  testWidgets('abre la recuperación de contraseña desde el login', (
+  testWidgets('el inicio de sesión se muestra sin recuperación de contraseña', (
     tester,
   ) async {
     final store = TerrenoStore(_MemoryTerrenoRepository());
@@ -173,13 +173,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('¿Olvidó su contraseña?'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Recuperar contraseña'), findsOneWidget);
-    expect(find.text('Restablece tu acceso'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Enviar enlace'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(find.widgetWithText(FilledButton, 'Iniciar sesión'), findsOneWidget);
+    expect(find.text('¿Olvidó su contraseña?'), findsNothing);
   });
 
   testWidgets('valida datos y muestra el error enviado por el servidor', (
@@ -237,6 +232,7 @@ void main() {
     expect(find.text('Juan Pérez'), findsOneWidget);
     expect(find.text('juan@gmail.com'), findsOneWidget);
     expect(find.text('Mis terrenos'), findsOneWidget);
+    expect(find.text('Cambiar contraseña'), findsNothing);
     expect(sessionRepository.user?.email, 'juan@gmail.com');
 
     await tester.tap(find.text('Cerrar sesión'));
