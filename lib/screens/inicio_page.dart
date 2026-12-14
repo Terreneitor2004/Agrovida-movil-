@@ -78,12 +78,7 @@ class InicioPage extends StatelessWidget {
               return ListView(
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
                 children: [
-                  AgroVidaEntrance(
-                    child: _Saludo(
-                      user: authenticatedUser,
-                      finca: terrenos.firstOrNull?.fincaNombre,
-                    ),
-                  ),
+                  AgroVidaEntrance(child: _Saludo(user: authenticatedUser)),
                   const SizedBox(height: 16),
                   _FieldOverviewCard(
                     terrenos: terrenos.length,

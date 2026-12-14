@@ -1,10 +1,9 @@
 part of '../inicio_page.dart';
 
 class _Saludo extends StatelessWidget {
-  const _Saludo({required this.user, required this.finca});
+  const _Saludo({required this.user});
 
   final AuthenticatedUser user;
-  final String? finca;
 
   @override
   Widget build(BuildContext context) {
@@ -15,7 +14,7 @@ class _Saludo extends StatelessWidget {
       spacing: 8,
       children: [
         Text(
-          [if (finca?.isNotEmpty == true) finca!, fecha].join(' · '),
+          fecha,
           style: theme.textTheme.labelMedium?.copyWith(
             color: theme.colorScheme.primary,
           ),
